@@ -194,7 +194,7 @@ async function renderCapture() {
   const mine = me();
   if (!S.capB || !bById(S.capB)) S.capB = (j.levels.find(l => l.assignee && l.assignee === mine) || {}).buildingId || j.buildings[0].id;
   const lv = levelsOf(S.capB);
-  if (!S.capL || !lv.find(l => l.id === S.capL)) S.capL = (lv.find(l => l.assignee === mine) || lv.find(l => l.planId) || lv[0] || {}).id;
+  if (!S.capL || !lv.find(l => l.id === S.capL)) S.capL = ((mine && (lv.find(l => l.assignee === mine && l.planId) || lv.find(l => l.assignee === mine))) || lv.find(l => l.planId) || lv[0] || {}).id;
   const level = lById(S.capL), plan = planOf(level);
   const count = j.photos.filter(p => p.levelId === S.capL).length;
   main.innerHTML = `<div id="cap">
@@ -593,9 +593,22 @@ function planWizard(level) {
     W.step = 'scale'; chips();
     const o = W.out; W.a = W.a || [0.3, 0.5]; W.b = W.b || [0.7, 0.5];
     const v = viewer({
-      hint: 'Drag A and B onto two points a known distance apart (a door width, grid lines, a dimensioned wall), then enter the distance.',
-      draw: (svg, vv) => { const [ax, ay] = vv.toS(...W.a), [bx, by] = vv.toS(...W.b); svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: RED, 'stroke-width': 3, 'stroke-dasharray': '8 5' });[[ax, ay, 'A'], [bx, by, 'B']].forEach(([x, y, t]) => { svgEl(svg, 'circle', { cx: x, cy: y, r: 13, fill: '#fff', stroke: RED, 'stroke-width': 3 }); svgEl(svg, 'text', { x, y: y + 5, 'text-anchor': 'middle', 'font-weight': 700, fill: RED, 'font-size': 14 }, t); }); },
-      handles: () => [{ u: W.a[0], v: W.a[1] }, { u: W.b[0], v: W.b[1] }],
+      hint: 'Drag the A and B bubbles. The fine line ends (shown magnified while you drag) go on two points a known distance apart, such as door to door or grid lines. Then enter the distance.',
+      loupe: true,
+      draw: (svg, vv) => {
+        const [ax, ay] = vv.toS(...W.a), [bx, by] = vv.toS(...W.b), OFF = 46;
+        svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: '#fff', 'stroke-width': 4, opacity: 0.7 });
+        svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: RED, 'stroke-width': 1.5 });
+        const L = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / L * 12, ny = (bx - ax) / L * 12; // end ticks square to the line
+        [[ax, ay, 'A'], [bx, by, 'B']].forEach(([x, y, t]) => {
+          svgEl(svg, 'line', { x1: x - nx, y1: y - ny, x2: x + nx, y2: y + ny, stroke: RED, 'stroke-width': 1.5 });
+          svgEl(svg, 'circle', { cx: x, cy: y, r: 2, fill: RED });
+          svgEl(svg, 'line', { x1: x, y1: y + 4, x2: x, y2: y + OFF - 13, stroke: RED, 'stroke-width': 1, 'stroke-dasharray': '3 3' });
+          svgEl(svg, 'circle', { cx: x, cy: y + OFF, r: 13, fill: '#fff', stroke: RED, 'stroke-width': 3 });
+          svgEl(svg, 'text', { x, y: y + OFF + 5, 'text-anchor': 'middle', 'font-weight': 700, fill: RED, 'font-size': 14 }, t);
+        });
+      },
+      handles: () => [{ u: W.a[0], v: W.a[1], dy: 46 }, { u: W.b[0], v: W.b[1], dy: 46 }],
       onHandleMove: (i, u, w) => { if (i === 0) W.a = [u, w]; else W.b = [u, w]; }
     });
     v.setImage(o, o.width, o.height);
@@ -840,7 +853,7 @@ async function exportJob(kind) {
     if (kind !== 'photos') {
       data.buildings = j.buildings; data.levels = j.levels;
       for (const p of j.plans) { if (p.raster) zip.file(`plans/${p.id}.jpg`, p.raster); data.plans.push(strip(p, ['raster'])); }
-      if (kind === 'backup') for (const s of await DB.byProject('sources', S.pid)) { zip.file(`sources/${s.id}.pdf`, s.blob); data.sources.push(strip(s, ['blob'])); }
+      for (const s of await DB.byProject('sources', S.pid)) { zip.file(`sources/${s.id}.pdf`, s.blob); data.sources.push(strip(s, ['blob'])); }
     } else {
       data.buildings = j.buildings; data.levels = j.levels; // so ids resolve even if the lead renamed things
     }
@@ -869,9 +882,16 @@ async function importFile() {
     const d = JSON.parse(await jf.async('string'));
     const pid = d.project.id;
     const newer = async (store, rec) => { const ex = await DB.get(store, rec.id); return !ex || String(rec.updatedAt || '') >= String(ex.updatedAt || ''); };
-    if (await newer('projects', d.project)) { const ex = await DB.get('projects', pid); await DB.put('projects', ex && d.kind === 'photos' ? ex : d.project); }
-    for (const st of ['buildings', 'levels']) for (const r of d[st] || []) if (!(await DB.get(st, r.id)) || (d.kind !== 'photos' && await newer(st, r))) await DB.put(st, r);
-    for (const p of d.plans || []) if (await newer('plans', p)) { const fz = zip.file(`plans/${p.id}.jpg`); if (fz) p.raster = new Blob([await fz.async('uint8array')], { type: 'image/jpeg' }); await DB.put('plans', p); }
+    // a job setup or backup is the lead's master copy: its project, buildings, levels and plans replace this phone's copy
+    const master = d.kind !== 'photos';
+    { const ex = await DB.get('projects', pid); if (!ex || (master && (d.kind === 'setup' || await newer('projects', d.project)))) await DB.put('projects', master ? d.project : ex || d.project); }
+    for (const st of ['buildings', 'levels']) for (const r of d[st] || []) {
+      const ex = await DB.get(st, r.id);
+      if (!ex) { await DB.put(st, r); continue; }
+      if (master) { if (st === 'levels' && ex.compassOffset && !r.compassOffset) r.compassOffset = ex.compassOffset; if (st === 'levels' && !r.planId && ex.planId) r.planId = ex.planId; await DB.put(st, r); }
+      else if (st === 'levels' && !ex.planId && r.planId) { ex.planId = r.planId; await DB.put(st, ex); }
+    }
+    for (const p of d.plans || []) if (master || await newer('plans', p)) { const fz = zip.file(`plans/${p.id}.jpg`); if (fz) p.raster = new Blob([await fz.async('uint8array')], { type: 'image/jpeg' }); await DB.put('plans', p); }
     for (const s of d.sources || []) { const fz = zip.file(`sources/${s.id}.pdf`); if (fz) { s.blob = new Blob([await fz.async('uint8array')], { type: 'application/pdf' }); await DB.put('sources', s); } }
     let np = 0, i = 0;
     for (const p of d.photos || []) {
