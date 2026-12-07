@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v10 (8 Dec 2026)';
+const APP_VERSION = 'v11 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -380,6 +380,35 @@ async function shoot() {
 
 /* ---------- photo review / edit ---------- */
 let REC = null;
+const VLOG = [];
+function vlog(m) { const t = new Date(); VLOG.push(`${t.toLocaleTimeString('en-AU', { hour12: false })}.${String(t.getMilliseconds()).padStart(3, '0')} ${m}`); if (VLOG.length > 150) VLOG.shift(); }
+const VOICE = {
+  ios: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)),
+  mode() { return LS.get('pp_vmode', '') || (this.ios ? 'tap' : 'hold'); },
+  interim() { return LS.get('pp_vinterim', '0') === '1'; },
+  reset() { return LS.get('pp_vreset', '1') === '1'; },
+  // iOS: open and close the microphone after a recording so the next one starts from a recording-ready audio state
+  async afterUse() {
+    if (!this.ios || !this.reset() || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+    try { const st = await navigator.mediaDevices.getUserMedia({ audio: true }); st.getTracks().forEach(t => t.stop()); vlog('mic reset ok'); }
+    catch (e) { vlog('mic reset failed: ' + (e.name || e.message)); }
+  }
+};
+vlog(`page loaded; ${navigator.standalone ? 'Home Screen app' : 'browser tab'}; ${navigator.userAgent.replace(/^.*?\((.*?)\).*$/, '$1')}`);
+function voiceLogSheet() {
+  const m = VOICE.mode();
+  const s = sheet(`<h3>Voice log</h3><p class="muted">App ${APP_VERSION}. Screenshot this after a recording that fails.</p>
+    <div class="row" style="margin:6px 0"><button class="btn sm ${m === 'tap' ? 'pri' : ''}" data-m="tap">Tap to talk</button><button class="btn sm ${m === 'hold' ? 'pri' : ''}" data-m="hold">Hold to talk</button></div>
+    <label class="f"><input type="checkbox" id="vr" ${VOICE.reset() ? 'checked' : ''}> Reset the mic after each recording (iPhone)</label>
+    <label class="f"><input type="checkbox" id="vi" ${VOICE.interim() ? 'checked' : ''}> Show words while speaking (iPhone)</label>
+    <pre style="white-space:pre-wrap;font-size:11px;max-height:45vh;overflow:auto;background:#f4f6f8;padding:8px;border-radius:6px">${E(VLOG.join('\n') || 'Nothing yet')}</pre>
+    <div class="row"><button class="btn grow" data-a="clr">Clear log</button><button class="btn pri grow" data-a="x">Close</button></div>`);
+  $$('[data-m]', s).forEach(b => b.onclick = () => { LS.set('pp_vmode', b.dataset.m); toast('Voice mode changes on the next photo you open'); s.close(); });
+  $('#vr', s).onchange = e => LS.set('pp_vreset', e.target.checked ? '1' : '0');
+  $('#vi', s).onchange = e => LS.set('pp_vinterim', e.target.checked ? '1' : '0');
+  s.querySelector('[data-a=clr]').onclick = () => { VLOG.length = 0; s.close(); };
+  s.querySelector('[data-a=x]').onclick = () => s.close();
+}
 function photoSheet(p, isNew) {
   const level = lById(p.levelId), b = bById(p.buildingId);
   const url = URL.createObjectURL(p.blob);
@@ -390,7 +419,7 @@ function photoSheet(p, isNew) {
     <div style="overflow:auto;padding:12px;flex:1">
       <img class="photoPrev" id="pv" src="${url}" alt="">
       <div class="row" style="margin:8px 0"><button class="btn sm grow" data-a="retake">Retake photo</button>${!isNew ? '<button class="btn sm grow" data-a="move">Move on plan</button>' : ''}</div>
-      <button class="mic" id="mic" type="button">${SR ? '● Hold to talk' : 'Voice: tap the text box and use the keyboard microphone'}</button>
+      <button class="mic" id="mic" type="button">${SR ? '● Hold to talk' : 'Voice: tap the text box and use the keyboard microphone'}</button><div style="text-align:right;margin-top:2px"><a href="#" class="muted" style="font-size:11px" data-a="vlog">voice log</a></div>
       <div class="row" style="margin-top:6px"><button class="btn sm" data-a="clear">Clear and re-record</button><button class="btn sm" data-a="polish">${Wording.enabled() ? 'Rewrite in report language' : 'Tidy wording'}</button><button class="btn sm" data-a="undo" ${p.raw ? '' : 'hidden'}>Show what I said</button></div>
       <label class="f">Description (goes under the photo in the report)</label><textarea id="desc" rows="4" placeholder="e.g. Hairline crack approx. 0.2 mm wide, 1.5 m long, in north boundary wall near grid 3">${E(p.description)}</textarea>
       <label class="f">Element</label><div class="row" id="els">${chips(Report.ELEMENTS, p.element, 'el')}</div>
@@ -421,60 +450,80 @@ function photoSheet(p, isNew) {
   };
   s.querySelector('[data-a=polish]').onclick = polish;
   s.querySelector('[data-a=undo]').onclick = () => { if (p.raw) { const cur = ta.value; ta.value = p.raw; p.raw = cur; } };
-  s.querySelector('[data-a=clear]').onclick = () => { ta.value = ''; p.raw = ''; toast('Cleared. Hold the button to record again.'); };
+  s.querySelector('[data-a=clear]').onclick = () => { ta.value = ''; p.raw = ''; toast('Cleared. Record again with the voice button.'); };
   const mic = $('#mic', s);
   if (SR) {
-    // Hold to talk. iOS Safari is unreliable when a recogniser is reused, restarted before the last one has ended,
-    // or left in continuous mode, so on iOS each hold runs short single-phrase sessions back to back while the button
-    // is held, never starts one before the previous has ended, and force-finishes a session that does not end.
-    const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
-    let base = '', committed = '', current = '', held = false, gen = 0, endTimer = 0, dog = 0, gotAny = false;
+    // Voice notes. On iPhone the default is tap to start / tap to stop: a tap is a full user gesture, which iOS wants
+    // before it will listen, and a press-and-hold is not always treated as one. After each recording on iOS the mic is
+    // briefly opened and closed to put the phone's audio back into recording mode, because iOS can leave it in a state
+    // where the next recording silently hears nothing. Every step is written to the voice log (link under the button).
+    const IOS = VOICE.ios;
+    const mode = VOICE.mode();
+    let base = '', committed = '', current = '', active = false, gen = 0, endTimer = 0, dog = 0, startDog = 0, gotAny = false;
     const show = () => { ta.value = [base, committed, current].map(x => x.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' '); };
-    const idle = () => { mic.classList.remove('rec'); mic.textContent = '● Hold to talk'; };
+    const idleLabel = mode === 'tap' ? '● Tap to talk' : '● Hold to talk';
+    const busyLabel = mode === 'tap' ? '■ Listening… tap to finish' : 'Listening… release to finish';
+    const idle = () => { mic.classList.remove('rec'); mic.textContent = idleLabel; };
+    idle();
     const wrapUp = () => {
-      clearTimeout(endTimer); clearTimeout(dog); idle();
+      clearTimeout(endTimer); clearTimeout(dog); clearTimeout(startDog); idle(); active = false;
       committed = (committed + ' ' + current).trim(); current = ''; show();
+      vlog(`finished, ${committed.length} chars`);
       if (committed) polish();
+      VOICE.afterUse();
     };
     const session = () => {
       const g = ++gen;
-      const rec = new SR(); rec.lang = 'en-AU'; rec.continuous = !IOS; rec.interimResults = true;
-      rec.onresult = ev => { if (g !== gen) return; let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' '; current = t; gotAny = true; show(); };
-      rec.onerror = ev => { if (g !== gen) return; if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { held = false; toast('Microphone or speech permission is off. Tap the text box and use the keyboard microphone instead.', 5000); } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') toast('Voice: ' + ev.error); };
+      const rec = new SR(); rec.lang = 'en-AU'; rec.continuous = !IOS; rec.interimResults = !IOS || VOICE.interim();
+      vlog(`new recogniser #${g} (continuous ${rec.continuous}, interim ${rec.interimResults})`);
+      ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch'].forEach(t => rec['on' + t] = () => { if (t === 'start' || t === 'audiostart') clearTimeout(startDog); vlog(`#${g} ${t}`); });
+      rec.onresult = ev => { if (g !== gen) return; let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' '; current = t; gotAny = true; vlog(`#${g} result (${ev.results.length}${ev.results[ev.results.length - 1].isFinal ? ', final' : ''})`); show(); };
+      rec.onerror = ev => { vlog(`#${g} error: ${ev.error}${ev.message ? ' ' + ev.message : ''}`); if (g !== gen) return; if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { active = false; toast('Microphone or speech permission is off. Tap the text box and use the keyboard microphone instead.', 5000); } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') toast('Voice: ' + ev.error); };
       rec.onend = () => {
+        vlog(`#${g} end`);
         if (g !== gen) return; REC = null;
         committed = (committed + ' ' + current).trim(); current = '';
-        if (held) setTimeout(() => { if (held && !REC) session(); else if (!REC) wrapUp(); }, 120); // still holding: keep listening
+        if (active) setTimeout(() => { if (active && !REC) session(); else if (!REC) wrapUp(); }, 150); // still recording: keep listening
         else wrapUp();
       };
       REC = rec;
-      try { rec.start(); mic.classList.add('rec'); mic.textContent = 'Listening… release to finish'; }
-      catch (x) { REC = null; held = false; idle(); toast('Voice not available: ' + x.message); }
+      try { rec.start(); vlog(`#${g} start() called`); mic.classList.add('rec'); mic.textContent = busyLabel; }
+      catch (x) { vlog(`#${g} start() threw: ${x.message}`); REC = null; active = false; idle(); toast('Voice not available: ' + x.message); return; }
+      clearTimeout(startDog);
+      startDog = setTimeout(() => { if (g !== gen || !REC) return; vlog(`#${g} did not start within 3 s`); gen++; const r = REC; REC = null; r.onend = r.onresult = r.onerror = null; try { r.abort(); } catch (x) {} active = false; idle(); fallback(); }, 3000);
     };
-    const startR = e => {
-      e.preventDefault();
-      try { mic.setPointerCapture(e.pointerId); } catch (x) {}
-      held = true; gotAny = false; clearTimeout(endTimer); clearTimeout(dog);
+    const fallback = () => { toast('Voice did not start. Tap the microphone on the keyboard to dictate instead.', 6000); ta.focus(); };
+    const begin = () => {
+      active = true; gotAny = false; clearTimeout(endTimer); clearTimeout(dog);
       base = ta.value.trim(); committed = ''; current = '';
-      dog = setTimeout(() => { if (held && !gotAny) toast('Not hearing anything yet. If this keeps happening, tap the text box and use the keyboard microphone.', 5000); }, 6000);
-      if (REC) { // a previous session has not ended yet: stop it and start once it has
+      vlog(`begin (${mode} mode)`);
+      dog = setTimeout(() => { if (active && !gotAny) toast('Not hearing anything yet. If this keeps happening, tap the text box and use the keyboard microphone.', 5000); }, 7000);
+      if (REC) { // a previous session has not ended yet: abort it and start once it has
+        vlog('previous recogniser still open: aborting');
         const old = REC; gen++; REC = null; old.onresult = old.onerror = null;
         mic.textContent = 'One moment…';
-        let started = false; const go = () => { if (started) return; started = true; if (held) session(); };
+        let started = false; const go = () => { if (started) return; started = true; if (active) session(); };
         old.onend = go; try { old.abort(); } catch (x) {} setTimeout(go, 500);
         return;
       }
       session();
     };
-    const stopR = () => {
-      held = false;
-      if (!REC) return;
+    const finish = () => {
+      active = false;
+      vlog('finish pressed');
+      if (!REC) return wrapUp();
       const r = REC, g = gen;
       try { r.stop(); } catch (x) {}
       clearTimeout(endTimer);
-      endTimer = setTimeout(() => { if (g !== gen || REC !== r) return; gen++; REC = null; r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch (x) {} wrapUp(); }, 1500);
+      endTimer = setTimeout(() => { if (g !== gen || REC !== r) return; vlog(`#${g} no end after stop: aborting`); gen++; REC = null; r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch (x) {} wrapUp(); }, 1500);
     };
-    mic.addEventListener('pointerdown', startR); mic.addEventListener('pointerup', stopR); mic.addEventListener('pointercancel', stopR); mic.addEventListener('contextmenu', e => e.preventDefault());
+    if (mode === 'tap') mic.addEventListener('click', e => { e.preventDefault(); if (active) finish(); else begin(); });
+    else {
+      mic.addEventListener('pointerdown', e => { e.preventDefault(); try { mic.setPointerCapture(e.pointerId); } catch (x) {} begin(); });
+      mic.addEventListener('pointerup', finish); mic.addEventListener('pointercancel', finish);
+    }
+    mic.addEventListener('contextmenu', e => e.preventDefault());
+    const lg = s.querySelector('[data-a=vlog]'); if (lg) lg.onclick = () => voiceLogSheet();
   } else mic.onclick = () => ta.focus();
   s.querySelector('[data-a=save]').onclick = async () => {
     p.description = ta.value.trim(); p.include = $('#inc', s).checked;
