@@ -231,9 +231,11 @@ async function renderCapture() {
     const img = await Maps.raster(plan);
     const levelPhotos = () => J().photos.filter(p => p.levelId === S.capL && photoPlanId(p, level) === plan.id);
     S.viewer = new Viewer($('#capView'), {
-      hint: S.cur ? '' : 'Tap where you are standing. Aim the phone (compass on) or drag the arrow tip to set the direction.',
+      hint: S.anchoring ? '' : S.sameSpot && S.cur ? 'Same spot as the last photo? If you have moved, tap your new position on the plan.' : S.cur ? '' : 'Tap where you are standing. Aim the phone (compass on) or drag the arrow tip to set the direction.',
       draw: (svg, v) => {
         Maps.drawMarkersSVG(svg, v, levelPhotos(), { dim: true, selectedId: S.selPhoto });
+        if (plan.gps) { const [ax, ay] = v.toS(plan.gps.u, plan.gps.v); svgEl(svg, 'path', { d: `M${ax},${ay} l0,-22 l14,6 l-14,6`, fill: '#2a9d5c', stroke: '#1d6e40', 'stroke-width': 1.5 }); }
+        if (S.cur && S.gpsAcc && Maps.mPerPx(plan)) { const [x, y] = v.toS(S.cur.u, S.cur.v); const r = S.gpsAcc / Maps.mPerPx(plan) * v.s; svgEl(svg, 'circle', { cx: x, cy: y, r: Math.max(r, 18), fill: 'rgba(42,157,92,.10)', stroke: '#2a9d5c', 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }); }
         if (S.cur) {
           const d = liveDir();
           const [x, y] = v.toS(S.cur.u, S.cur.v);
@@ -251,13 +253,72 @@ async function renderCapture() {
       },
       handles: () => { if (!S.cur) return []; const d = liveDir() ?? 0; const v = S.viewer; const [x, y] = v.toS(S.cur.u, S.cur.v); const a = d * Math.PI / 180; const [u, w] = v.toU(x + Math.sin(a) * 70, y - Math.cos(a) * 70); return [{ u, v: w, r: 30 }]; },
       onHandleMove: (i, u, w) => { const v = S.viewer; const [x, y] = v.toS(S.cur.u, S.cur.v); const [tx, ty] = v.toS(u, w); S.manualDir = Maps.norm(Math.atan2(tx - x, -(ty - y)) * 180 / Math.PI); const r = $('#compassRead'); if (r) r.textContent = 'manual'; },
-      onTap: (u, v) => { S.cur = { u, v }; S.viewer.setHint(''); }
+      onTap: (u, v) => { S.cur = { u, v }; S.gpsAcc = null; S.sameSpot = false; S.viewer.setHint(''); }
     });
     S.viewer.setImage(img, plan.w, plan.h);
     if (S.cur) S.viewer.redraw();
+    const gb = document.createElement('button'); gb.type = 'button'; gb.className = 'gpsbtn' + (plan.gps ? '' : ' warn');
+    gb.innerHTML = plan.gps ? '◎ GPS' : '◎ Set GPS anchor';
+    gb.onclick = e => { e.stopPropagation(); gpsSheet(level, plan); };
+    gb.addEventListener('pointerdown', e => e.stopPropagation());
+    $('#capView').append(gb);
+    if (S.anchoring) { S.viewer.setHint('Tap the exact spot you are standing on (for example the middle of the driveway or the front door), then tap Record anchor.'); anchorBar(plan); }
   }
   if (C.wasOn) C.wasOn = false;
   if (C.want && plan && !document.hidden) startCompass();
+}
+/* ---------- GPS (optional) ----------
+   A plan is tied to real coordinates by one anchor: the user stands at a recognisable spot, taps it on the plan and records GPS there.
+   With the plan's scale and north, any later GPS reading can then be placed on the plan. GPS is only switched on when asked for. */
+function gpsFix(want = 8, maxMs = 12000) {
+  return new Promise((res, rej) => {
+    if (!navigator.geolocation) return rej(new Error('GPS is not available on this device'));
+    busy('Getting GPS fix');
+    let best = null; const t0 = Date.now();
+    const id = navigator.geolocation.watchPosition(p => {
+      const c = p.coords; if (!best || c.accuracy < best.acc) best = { lat: c.latitude, lon: c.longitude, acc: c.accuracy };
+      busy(`Getting GPS fix (±${Math.round(best.acc)} m)`);
+      if (best.acc <= want || Date.now() - t0 > maxMs) { navigator.geolocation.clearWatch(id); clearTimeout(to); res(best); }
+    }, e => { navigator.geolocation.clearWatch(id); clearTimeout(to); rej(new Error(e.code === 1 ? 'Location permission is off' : e.message)); }, { enableHighAccuracy: true, maximumAge: 0, timeout: maxMs });
+    const to = setTimeout(() => { navigator.geolocation.clearWatch(id); best ? res(best) : rej(new Error('No GPS fix. Try outside, away from tall buildings.')); }, maxMs + 1000);
+  });
+}
+function gpsToPlan(plan, fix) {
+  const g = plan.gps, mpp = Maps.mPerPx(plan);
+  const dN = (fix.lat - g.lat) * 111320, dE = (fix.lon - g.lon) * 111320 * Math.cos(g.lat * Math.PI / 180);
+  const dist = Math.hypot(dE, dN), brg = Math.atan2(dE, dN) * 180 / Math.PI;
+  const a = Maps.screenFromBearing(plan, brg) * Math.PI / 180, px = dist / mpp;
+  return { u: g.u + Math.sin(a) * px / plan.w, v: g.v - Math.cos(a) * px / plan.h, dist };
+}
+function gpsSheet(level, plan) {
+  const ready = Maps.mPerPx(plan) && plan.north != null;
+  const s = sheet(`<h3>GPS position (optional)</h3>
+    ${!ready ? '<p>This plan needs a scale and north before GPS can be used. Set them up again with ⋯, Add plan.</p>'
+    : plan.gps ? `<p class="muted">Anchored ${E(fmtDate(String(plan.gps.at).slice(0, 10)))}, ±${Math.round(plan.gps.acc)} m. GPS gives an approximate spot, usually within 5 to 10 m outside and much worse inside. Check the marker and tap the plan to correct it.</p>
+      <button class="btn pri block" data-a="go">Suggest my position</button><button class="btn block" style="margin-top:8px" data-a="anchor">Re-set anchor</button>`
+    : `<p><b>First, anchor this plan.</b> Go outside to a spot you can find exactly on the plan, such as the middle of the driveway or the front door on the street. Stand there, tap that spot on the plan, then record the anchor.</p><p class="muted">Do this once per plan. Every later GPS suggestion is measured from it.</p>
+      <button class="btn pri block" data-a="anchor">Set the anchor now</button>`}
+    <button class="btn block" style="margin-top:8px" data-a="x">Close</button>`);
+  s.querySelector('[data-a=x]').onclick = () => s.close();
+  const an = s.querySelector('[data-a=anchor]'); if (an) an.onclick = () => { s.close(); S.anchoring = true; S.cur = null; render(); };
+  const go = s.querySelector('[data-a=go]'); if (go) go.onclick = async () => {
+    s.close();
+    try { const f = await gpsFix(8, 10000); done(); const r = gpsToPlan(plan, f); if (r.u < -0.1 || r.u > 1.1 || r.v < -0.1 || r.v > 1.1) return toast(`GPS puts you ${Math.round(r.dist)} m from the anchor, off this plan. Tap your position instead.`, 5000);
+      S.cur = { u: Math.max(0, Math.min(1, r.u)), v: Math.max(0, Math.min(1, r.v)) }; S.gpsAcc = f.acc; S.sameSpot = false; render(); toast(`Approximate position (±${Math.round(f.acc)} m). Tap the plan to correct it.`, 4000); }
+    catch (e) { done(); toast(e.message + '. Tap your position on the plan instead.', 5000); }
+  };
+}
+function anchorBar(plan) {
+  const bar = $('#cap .bar'); if (!bar) return;
+  bar.innerHTML = `<div class="grow muted">Stand on a spot you can find on the plan, tap it, then record.</div><button class="btn" id="anC">Cancel</button><button class="btn pri" id="anS">Record anchor</button>`;
+  $('#anC').onclick = () => { S.anchoring = false; render(); };
+  $('#anS').onclick = async () => {
+    if (!S.cur) return toast('Tap the spot you are standing on first');
+    try { const f = await gpsFix(6, 15000); done();
+      plan.gps = { u: S.cur.u, v: S.cur.v, lat: f.lat, lon: f.lon, acc: f.acc, at: now() }; await save('plans', plan);
+      S.anchoring = false; render(); toast(`Anchor saved (±${Math.round(f.acc)} m).${f.acc > 15 ? ' That is a weak fix: re-set it in a more open spot if you can.' : ''}`, 5000); }
+    catch (e) { done(); toast(e.message, 5000); }
+  };
 }
 function quickLevelSheet(level) {
   const s = sheet(`<h3>On site changes</h3>
@@ -293,7 +354,7 @@ async function shoot() {
   if (plan && !S.cur) toast('Tip: tap your position on the plan first. Saving without a position for now.');
   const dir = liveDir();
   const snap = { planId: level.planId || null, u: S.cur ? S.cur.u : null, v: S.cur ? S.cur.v : null, dir: S.cur ? dir : null, heading: C.on && C.mag != null ? trueBearing(level) : null, pitch: C.pitch, manual: S.manualDir != null };
-  C.wasOn = C.on;
+  C.wasOn = C.on; S.manualDir = null; S.sameSpot = true; S.gpsAcc = null; // the next photo follows the compass again
   const f = await pickFile('image/*', true);
   if (!f) return;
   busy('Processing photo');
