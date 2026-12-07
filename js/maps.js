@@ -1,0 +1,289 @@
+/* Plan rasters, photo markers, and the editable PDF photo map export. */
+const RED = '#D62828', BLUE = '#005DAA';
+const Maps = {
+  rasterCache: new Map(),
+  async raster(plan) {
+    if (!plan || !plan.raster) return null;
+    const key = plan.id + ':' + (plan.rv || 0);
+    if (this.rasterCache.has(key)) return this.rasterCache.get(key);
+    const bmp = await blobToImage(plan.raster);
+    this.rasterCache.set(key, bmp);
+    return bmp;
+  },
+  norm(d) { d = d % 360; return d < 0 ? d + 360 : d; },
+  // plan.north: screen angle (deg clockwise from "up" on the plan) that true north points to
+  screenFromBearing(plan, b) { return this.norm((plan.north || 0) + b); },
+  bearingFromScreen(plan, s) { return this.norm(s - (plan.north || 0)); },
+  compassName(b) { return ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(this.norm(b) / 45) % 8]; },
+  mPerPx(plan) { return plan && plan.scale && plan.scale.mPerPx ? plan.scale.mPerPx : null; },
+
+  // ----- SVG markers for the live viewer (screen space) -----
+  drawMarkersSVG(svg, v, photos, opts = {}) {
+    const z = Math.max(0.6, Math.min(1.4, Math.sqrt(v.s * Math.max(v.W, v.H) / 1500)));
+    const r = 11 * z, L = 34 * z;
+    for (const p of photos) {
+      if (p.u == null) continue;
+      const sel = opts.selectedId === p.id;
+      this._svgMarker(svg, v, p.u, p.v, p.dir, String(p.num), r, L, sel ? '#1f8a4c' : RED, opts.dim && !sel ? 0.55 : 1);
+    }
+  },
+  _svgMarker(svg, v, u, w, dir, label, r, L, col, op) {
+    const [x, y] = v.toS(u, w);
+    const g = svgEl(svg, 'g', { opacity: op });
+    if (dir != null) {
+      const a = dir * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a);
+      const x1 = x + dx * r, y1 = y + dy * r, x2 = x + dx * (r + L), y2 = y + dy * (r + L);
+      svgEl(g, 'line', { x1, y1, x2, y2, stroke: col, 'stroke-width': 3, 'stroke-linecap': 'round' });
+      const hx = -dy, hy = dx, h = 9 * (r / 11);
+      svgEl(g, 'path', { d: `M${x2 + dx * 2},${y2 + dy * 2} L${x2 - dx * h + hx * h * 0.6},${y2 - dy * h + hy * h * 0.6} L${x2 - dx * h - hx * h * 0.6},${y2 - dy * h - hy * h * 0.6}Z`, fill: col });
+    }
+    svgEl(g, 'circle', { cx: x, cy: y, r, fill: '#fff', stroke: col, 'stroke-width': 2.5 });
+    svgEl(g, 'text', { x, y: y + r * 0.38, 'text-anchor': 'middle', 'font-size': r * (label.length > 2 ? 0.85 : 1.05), 'font-weight': 700, fill: col, 'font-family': 'Arial,sans-serif' }, label);
+  },
+
+  // ----- canvas render (used for the Word report figures and previews) -----
+  async renderCanvas(plan, photos, opts = {}) {
+    const img = await this.raster(plan);
+    const maxW = opts.maxW || 2200;
+    const k = Math.min(1, maxW / plan.w, maxW / plan.h);
+    const W = Math.round(plan.w * k), H = Math.round(plan.h * k);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+    if (img) { ctx.globalAlpha = opts.fade ?? 0.85; ctx.drawImage(img, 0, 0, W, H); ctx.globalAlpha = 1; }
+    const D = Math.max(W, H), r = D * 0.011, L = r * 3.2;
+    for (const p of photos) {
+      if (p.u == null) continue;
+      this._ctxMarker(ctx, p.u * W, p.v * H, p.dir, String(p.num), r, L);
+    }
+    this._ctxNorth(ctx, W - D * 0.05, D * 0.055, D * 0.03, plan.north || 0);
+    const mpp = this.mPerPx(plan);
+    if (mpp) this._ctxScale(ctx, D * 0.025, H - D * 0.03, mpp / k, D * 0.2, D);
+    return c;
+  },
+  _ctxMarker(ctx, x, y, dir, label, r, L) {
+    ctx.save();
+    if (dir != null) {
+      const a = dir * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a);
+      const x2 = x + dx * (r + L), y2 = y + dy * (r + L);
+      ctx.strokeStyle = RED; ctx.lineWidth = r * 0.28; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x + dx * r, y + dy * r); ctx.lineTo(x2 - dx * r * 0.4, y2 - dy * r * 0.4); ctx.stroke();
+      const hx = -dy, hy = dx, h = r * 0.95;
+      ctx.fillStyle = RED; ctx.beginPath();
+      ctx.moveTo(x2 + dx * r * 0.2, y2 + dy * r * 0.2);
+      ctx.lineTo(x2 - dx * h + hx * h * 0.6, y2 - dy * h + hy * h * 0.6);
+      ctx.lineTo(x2 - dx * h - hx * h * 0.6, y2 - dy * h - hy * h * 0.6); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = RED; ctx.lineWidth = r * 0.22;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = RED; ctx.font = `bold ${r * (label.length > 2 ? 0.85 : 1.05)}px Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(label, x, y + r * 0.05);
+    ctx.restore();
+  },
+  _ctxNorth(ctx, x, y, R, north) {
+    ctx.save(); ctx.translate(x, y);
+    ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.arc(0, 0, R * 1.25, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#333'; ctx.lineWidth = R * 0.06; ctx.stroke();
+    ctx.rotate(north * Math.PI / 180);
+    ctx.fillStyle = '#222'; ctx.beginPath(); ctx.moveTo(0, -R); ctx.lineTo(R * 0.35, R * 0.6); ctx.lineTo(0, R * 0.3); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.beginPath(); ctx.moveTo(0, -R); ctx.lineTo(-R * 0.35, R * 0.6); ctx.lineTo(0, R * 0.3); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.rotate(-north * Math.PI / 180);
+    ctx.fillStyle = '#222'; ctx.font = `bold ${R * 0.55}px Arial`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const a = north * Math.PI / 180; ctx.fillText('N', Math.sin(a) * R * 1.0 * 0 + 0, 0);
+    ctx.restore();
+  },
+  niceLen(target) { const c = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500]; let best = c[0]; for (const x of c) if (x <= target) best = x; return best; },
+  _ctxScale(ctx, x, y, mPerPx, maxLenPx, D) {
+    const Lm = this.niceLen(maxLenPx * mPerPx), Lp = Lm / mPerPx, h = D * 0.008;
+    ctx.save(); ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(x - h, y - h * 3.5, Lp + h * 2 + D * 0.04, h * 5.5);
+    for (let i = 0; i < 4; i++) { ctx.fillStyle = i % 2 ? '#fff' : '#222'; ctx.fillRect(x + i * Lp / 4, y - h / 2, Lp / 4, h); }
+    ctx.strokeStyle = '#222'; ctx.lineWidth = 1; ctx.strokeRect(x, y - h / 2, Lp, h);
+    ctx.fillStyle = '#222'; ctx.font = `${h * 1.6}px Arial`; ctx.textBaseline = 'bottom';
+    ctx.fillText('0', x - h * 0.4, y - h); ctx.fillText(Lm + ' m', x + Lp - h, y - h);
+    ctx.restore();
+  },
+
+  // ----- editable PDF (A3 landscape) on the Projex Partners A3 title block, one sheet per level -----
+  async buildPdf(job, sheets, meta = {}) {
+    // sheets: [{building, level, plan, photos}]
+    const { PDFDocument, StandardFonts, rgb, PDFName, PDFHexString, PDFNumber } = PDFLib;
+    const doc = await PDFDocument.create();
+    const P = job.project;
+    doc.setTitle(`${meta.title || P.name} - Photo location plans`); doc.setAuthor('Projex Partners'); doc.setCreator('PP Dilapp');
+    const font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    this._fonts = { Helv: font, HeBo: bold };
+    let tbPage = null;
+    try { const tbDoc = await PDFDocument.load(await (await fetch('titleblock-a3.pdf')).arrayBuffer()); [tbPage] = await doc.embedPages([tbDoc.getPage(0)]); } catch (e) { console.warn('title block missing', e); }
+    const srcDocs = new Map();
+    const PW = 1191, PH = 842;
+    const FX0 = 62, FX1 = 1155, FY0 = 142, FY1 = 805; // drawing frame inside the title block border
+    const ctx = doc.context;
+    const date = meta.date || new Date().toLocaleDateString('en-AU');
+    const ini = s => String(s || '').split(/\s+/).filter(Boolean).map(x => x[0].toUpperCase()).join('');
+    let sheetNo = 0;
+    for (const sh of sheets) {
+      sheetNo++;
+      const { plan, photos, building, level } = sh;
+      const page = doc.addPage([PW, PH]);
+      if (tbPage) page.drawPage(tbPage, { x: 0, y: 0, width: PW, height: PH });
+      const aw = FX1 - FX0, ah = FY1 - FY0;
+      const k = Math.min(aw / plan.w, ah / plan.h);
+      const w = plan.w * k, h = plan.h * k, px = FX0 + (aw - w) / 2, py = FY0 + (ah - h) / 2;
+      let drawn = false;
+      if (plan.kind === 'pdf' && plan.sourceId && plan.view) {
+        try {
+          let sd = srcDocs.get(plan.sourceId);
+          if (!sd) { const src = await DB.get('sources', plan.sourceId); sd = await PDFDocument.load(await src.blob.arrayBuffer(), { ignoreEncryption: true }); srcDocs.set(plan.sourceId, sd); }
+          const sp = sd.getPage(plan.pageIndex || 0);
+          if (!sp.getRotation().angle) {
+            const [x0, y0, x1, y1] = plan.view, c = plan.crop || { u0: 0, v0: 0, u1: 1, v1: 1 };
+            const bb = { left: x0 + c.u0 * (x1 - x0), right: x0 + c.u1 * (x1 - x0), top: y1 - c.v0 * (y1 - y0), bottom: y1 - c.v1 * (y1 - y0) };
+            const [ep] = await doc.embedPages([sp], [bb]);
+            page.drawPage(ep, { x: px, y: py, width: w, height: h, opacity: 0.75 });
+            drawn = true;
+          }
+        } catch (e) { console.warn('vector embed failed, using raster', e); }
+      }
+      if (!drawn && plan.raster) {
+        const bytes = new Uint8Array(await plan.raster.arrayBuffer());
+        const im = plan.raster.type === 'image/png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+        page.drawImage(im, { x: px, y: py, width: w, height: h, opacity: 0.75 });
+      }
+      // north arrow (top right of frame) and scale bar (bottom left of frame)
+      page.drawRectangle({ x: FX1 - 62, y: FY1 - 72, width: 58, height: 68, color: rgb(1, 1, 1), opacity: 0.85 });
+      this._pdfNorth(page, FX1 - 33, FY1 - 42, 20, plan.north || 0, bold);
+      const mpp = this.mPerPx(plan);
+      let mPerPt = null, scaleTxt = 'NTS';
+      if (mpp) {
+        mPerPt = mpp / k;
+        const ratio = mPerPt / 0.000352778; // paper mm per pt
+        const nice = [50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000, 1250, 1500, 2000, 2500];
+        const n = nice.reduce((a, b) => Math.abs(b - ratio) < Math.abs(a - ratio) ? b : a);
+        scaleTxt = Math.abs(n - ratio) / ratio < 0.04 ? `1:${n} @ A3` : `1:${Math.round(ratio / 5) * 5} @ A3`;
+        const Lm = this.niceLen(160 * mPerPt), Lp = Lm / mPerPt, sx = FX0 + 10, sy = FY0 + 12;
+        page.drawRectangle({ x: sx - 6, y: sy - 14, width: Lp + 50, height: 36, color: rgb(1, 1, 1), opacity: 0.85 });
+        for (let i = 0; i < 4; i++) page.drawRectangle({ x: sx + i * Lp / 4, y: sy, width: Lp / 4, height: 5, color: i % 2 ? rgb(1, 1, 1) : rgb(0.1, 0.1, 0.1), borderColor: rgb(0.1, 0.1, 0.1), borderWidth: 0.5 });
+        page.drawText('0', { x: sx - 2, y: sy + 9, size: 7, font }); page.drawText(`${Lm} m`, { x: sx + Lp - 8, y: sy + 9, size: 7, font });
+        page.drawText('Scale bar (calibrated on site plan)', { x: sx, y: sy - 10, size: 6.5, font, color: rgb(0.35, 0.35, 0.35) });
+        const nf = ctx.obj({ Type: 'NumberFormat', U: PDFHexString.fromText('m'), C: PDFNumber.of(mPerPt), D: PDFNumber.of(1000), SS: PDFHexString.fromText('') });
+        const af = ctx.obj({ Type: 'NumberFormat', U: PDFHexString.fromText('sq m'), C: PDFNumber.of(1), D: PDFNumber.of(100) });
+        const measure = ctx.obj({ Type: 'Measure', Subtype: 'RL', R: PDFHexString.fromText(scaleTxt), X: [nf], D: [nf], A: [af] });
+        const vp = ctx.obj({ Type: 'Viewport', BBox: [px, py, px + w, py + h], Name: PDFHexString.fromText('Plan'), Measure: measure });
+        page.node.set(PDFName.of('VP'), ctx.obj([vp]));
+      }
+      // legend (bottom right of frame)
+      const lx = FX1 - 170, ly = FY0 + 6;
+      page.drawRectangle({ x: lx, y: ly, width: 166, height: 30, color: rgb(1, 1, 1), opacity: 0.85, borderColor: rgb(0.75, 0.75, 0.75), borderWidth: 0.5 });
+      page.drawCircle({ x: lx + 12, y: ly + 15, size: 6, color: rgb(1, 1, 1), borderColor: rgb(0.84, 0.157, 0.157), borderWidth: 1.2 });
+      page.drawText('1', { x: lx + 9.8, y: ly + 12, size: 7, font: bold, color: rgb(0.84, 0.157, 0.157) });
+      page.drawLine({ start: { x: lx + 18, y: ly + 15 }, end: { x: lx + 34, y: ly + 15 }, thickness: 1.5, color: rgb(0.84, 0.157, 0.157) });
+      page.drawSvgPath('M 0 0 L -6 -3.2 L -6 3.2 Z', { x: lx + 38, y: ly + 15, color: rgb(0.84, 0.157, 0.157) });
+      page.drawText('Photo number, location and', { x: lx + 46, y: ly + 17, size: 7, font });
+      page.drawText('direction of view', { x: lx + 46, y: ly + 8, size: 7, font });
+      // editable title block fields (FreeText markups)
+      const F = (x, y, t, size = 8, b = false) => { if (t) this._freeText(doc, page, x, y, String(t), size, b); };
+      F(346, 103, clip(P.client, 55), 9);
+      F(346, 79, 'PHOTO LOCATION PLAN', 11, true);
+      F(346, 64, clip(`${level.name}`, 42), 11, true);
+      F(621, 104, clip(building.name, 52), 9, true);
+      F(621, 92, clip(building.address || P.address, 55), 8.5);
+      F(621, 80, clip(P.name, 55), 8.5);
+      F(621, 68, clip(P.reportType || 'Building Condition Report', 55), 8.5);
+      F(903, 103, date, 9);
+      F(986, 103, ini(meta.design || P.author), 9);
+      F(1069, 103, ini(P.checked), 9);
+      F(903, 67, scaleTxt, 9);
+      F(986, 67, ini(P.author), 9);
+      F(1069, 67, P.projectNo || '', 9);
+      F(903, 37, clip(P.approved || '', 22), 8);
+      F(986, 30, `PL-${String(sheetNo).padStart(2, '0')}`, 16);
+      F(1121, 30, meta.rev || P.rev || 'A', 16);
+      F(60, 74, meta.rev || P.rev || 'A', 7); F(84, 74, date, 7); F(135, 74, clip(meta.revDesc || 'ISSUED WITH CONDITION REPORT', 40), 7); F(292, 74, ini(P.author), 7);
+      F(183, 19.5, new Date().toLocaleString('en-AU'), 5.5);
+      // photo marker annotations
+      const r = Math.max(6.5, Math.min(10, Math.sqrt(w * h) / 75)), Ln = r * 3.1;
+      for (const p of photos) {
+        if (p.u == null) continue;
+        const cx = px + p.u * w, cy = py + (1 - p.v) * h;
+        const desc = `Photo ${p.num}: ${p.description || ''}`.trim();
+        this._annot(doc, page, {
+          Subtype: 'Circle', Rect: [cx - r, cy - r, cx + r, cy + r], C: [0.84, 0.157, 0.157], IC: [1, 1, 1],
+          BS: { W: 1.4 }, Contents: desc, T: 'Projex Partners', Subj: 'Photo marker', NM: `pm-${p.id}-c`
+        }, `q 1 1 1 rg 0.84 0.157 0.157 RG 1.4 w ${circlePath(r, r, r - 0.7)} B Q`, [0, 0, 2 * r, 2 * r]);
+        const fs = r * (String(p.num).length > 2 ? 0.95 : 1.15), tw = bold.widthOfTextAtSize(String(p.num), fs);
+        this._annot(doc, page, {
+          Subtype: 'FreeText', Rect: [cx - r, cy - r, cx + r, cy + r], Contents: String(p.num), DA: `/HeBo ${fs.toFixed(2)} Tf 0.84 0.157 0.157 rg`, Q: 1,
+          BS: { W: 0 }, T: 'Projex Partners', Subj: 'Photo number', NM: `pm-${p.id}-n`
+        }, `BT /HeBo ${fs.toFixed(2)} Tf 0.84 0.157 0.157 rg ${(r - tw / 2).toFixed(2)} ${(r - fs * 0.35).toFixed(2)} Td (${String(p.num)}) Tj ET`, [0, 0, 2 * r, 2 * r], { Font: { HeBo: bold.ref } });
+        if (p.dir != null) {
+          const a = p.dir * Math.PI / 180, dx = Math.sin(a), dy = Math.cos(a); // pdf y is up
+          const x1 = cx + dx * r, y1 = cy + dy * r, x2 = cx + dx * (r + Ln), y2 = cy + dy * (r + Ln);
+          const pad = 6, bx0 = Math.min(x1, x2) - pad, by0 = Math.min(y1, y2) - pad, bx1 = Math.max(x1, x2) + pad, by1 = Math.max(y1, y2) + pad;
+          const hl = 6.5, hw = 3.6, hx = -dy, hy = dx;
+          const L = (X, Y) => `${(X - bx0).toFixed(2)} ${(Y - by0).toFixed(2)}`;
+          const ap = `q 0.84 0.157 0.157 RG 0.84 0.157 0.157 rg 1.6 w 1 J ${L(x1, y1)} m ${L(x2 - dx * hl * 0.6, y2 - dy * hl * 0.6)} l S ` +
+            `${L(x2, y2)} m ${L(x2 - dx * hl + hx * hw, y2 - dy * hl + hy * hw)} l ${L(x2 - dx * hl - hx * hw, y2 - dy * hl - hy * hw)} l h f Q`;
+          this._annot(doc, page, {
+            Subtype: 'Line', Rect: [bx0, by0, bx1, by1], L: [x1, y1, x2, y2], LE: ['None', 'ClosedArrow'], C: [0.84, 0.157, 0.157], IC: [0.84, 0.157, 0.157],
+            BS: { W: 1.6 }, Contents: `${desc} (looking ${this.compassName(this.bearingFromScreen(plan, p.dir))})`, T: 'Projex Partners', Subj: 'Photo direction', NM: `pm-${p.id}-a`
+          }, ap, [0, 0, bx1 - bx0, by1 - by0]);
+        }
+      }
+    }
+    doc.catalog.set(PDFName.of('AcroForm'), ctx.obj({ Fields: [], DR: { Font: { Helv: font.ref, HeBo: bold.ref } }, DA: PDFLib.PDFString.of('/Helv 9 Tf 0 g') }));
+    return await doc.save();
+  },
+  _freeText(doc, page, x, y, text, size, isBold) {
+    const f = isBold ? this._fonts.HeBo : this._fonts.Helv, fn = isBold ? 'HeBo' : 'Helv';
+    const safe = text.replace(/[^\x20-\x7E]/g, '-');
+    const tw = f.widthOfTextAtSize(safe, size), pad = 2;
+    const bw = tw + pad * 2 + 2, bh = size * 1.35 + pad;
+    const rect = [x - pad, y - size * 0.3 - pad, x - pad + bw, y - size * 0.3 - pad + bh];
+    const pdfStr = safe.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+    this._annot(doc, page, {
+      Subtype: 'FreeText', Rect: rect, Contents: text, DA: `/${fn} ${size} Tf 0 0 0 rg`, Q: 0, BS: { W: 0 },
+      T: 'Projex Partners', Subj: 'Title block text', NM: 'tb-' + Math.random().toString(36).slice(2, 10)
+    }, `BT /${fn} ${size} Tf 0 0 0 rg ${pad} ${(size * 0.3 + pad).toFixed(2)} Td (${pdfStr}) Tj ET`, [0, 0, bw, bh], { Font: { [fn]: f.ref } });
+  },
+  _annot(doc, page, d, apContent, bbox, resources) {
+    const { PDFName, PDFHexString, PDFNumber } = PDFLib;
+    const ctx = doc.context;
+    const ap = ctx.stream(apContent, { Type: 'XObject', Subtype: 'Form', BBox: bbox, Resources: resources || {} });
+    const apRef = ctx.register(ap);
+    const dict = { Type: 'Annot', F: 4, P: page.ref, AP: { N: apRef }, M: PDFHexString.fromText(pdfDate()), CreationDate: PDFHexString.fromText(pdfDate()) };
+    for (const k in d) {
+      const v = d[k];
+      if (k === 'Contents' || k === 'T' || k === 'Subj' || k === 'NM' || k === 'DA') dict[k] = PDFHexString.fromText(String(v));
+      else if (k === 'LE') dict[k] = v.map(x => PDFName.of(x));
+      else if (k === 'BS') dict[k] = ctx.obj({ Type: 'Border', W: v.W, S: PDFName.of('S') });
+      else dict[k] = v;
+    }
+    if (d.DA) dict.DA = PDFLib.PDFString.of(d.DA);
+    const ref = ctx.register(ctx.obj(dict));
+    page.node.addAnnot(ref);
+  },
+  _pdfNorth(page, x, y, R, north, bold) {
+    const { rgb, degrees } = PDFLib;
+    page.drawCircle({ x, y, size: R, borderColor: rgb(0.2, 0.2, 0.2), borderWidth: 0.8, color: rgb(1, 1, 1) });
+    const a = -north * Math.PI / 180; // pdf rotation counter-clockwise
+    const rot = (px, py) => [x + px * Math.cos(a) - py * Math.sin(a), y + px * Math.sin(a) + py * Math.cos(a)];
+    const tip = rot(0, R * 0.85), l = rot(-R * 0.32, -R * 0.55), rr = rot(R * 0.32, -R * 0.55), c = rot(0, -R * 0.25);
+    const path = (pts) => 'M ' + pts.map(p => `${p[0] - x} ${-(p[1] - y)}`).join(' L ') + ' Z';
+    page.drawSvgPath(path([tip, rr, c]), { x, y, color: rgb(0.1, 0.1, 0.1) });
+    page.drawSvgPath(path([tip, l, c]), { x, y, color: rgb(1, 1, 1), borderColor: rgb(0.1, 0.1, 0.1), borderWidth: 0.6 });
+    const n = rot(0, R * 1.32);
+    page.drawText('N', { x: n[0] - 3.5, y: n[1] - 3.5, size: 9, font: bold });
+  }
+};
+function circlePath(cx, cy, r) {
+  const k = 0.5523 * r;
+  return `${cx + r} ${cy} m ${cx + r} ${cy + k} ${cx + k} ${cy + r} ${cx} ${cy + r} c ${cx - k} ${cy + r} ${cx - r} ${cy + k} ${cx - r} ${cy} c ${cx - r} ${cy - k} ${cx - k} ${cy - r} ${cx} ${cy - r} c ${cx + k} ${cy - r} ${cx + r} ${cy - k} ${cx + r} ${cy} c`;
+}
+function pdfDate() { const d = new Date(), p = n => String(n).padStart(2, '0'); return `D:${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; }
+function clip(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+function fmtDate(iso) { if (!iso) return ''; const [y, m, d] = iso.split('-').map(Number); if (!y) return iso; return new Date(y, m - 1, d).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' }); }
+async function blobToImage(blob) {
+  if (window.createImageBitmap) { try { return await createImageBitmap(blob); } catch (e) {} }
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); });
+}
+function canvasBlob(c, type = 'image/jpeg', q = 0.85) { return new Promise(r => c.toBlob(r, type, q)); }
