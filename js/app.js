@@ -729,7 +729,7 @@ function renderReport() {
     </div>
     ${b ? `<div class="card"><div class="row"><h3 class="grow">Report for</h3><select id="rb" style="width:60%">${j.buildings.map(x => `<option value="${x.id}" ${x.id === b.id ? 'selected' : ''}>${E(x.name)}</option>`).join('')}</select></div>
       <p class="muted">${j.photos.filter(p => p.buildingId === b.id).length} photos. Each building gets its own report and its own photo plan set.</p>
-      ${Wording.enabled() ? '<button class="btn block" id="draft">Draft description, observations and conclusions from the photos</button>' : '<p class="muted">Add a Claude API key in Settings to draft these sections from the photo notes automatically. Without one, a structured summary is generated.</p>'}
+      ${Wording.enabled() ? '<button class="btn block" id="draft">Draft description, observations and conclusions from the photos</button>' : ''}
       ${bt('description', 'Building description', 1)}${bt('observations', 'Observations', 1)}${bt('conclusions', 'Conclusions', 1)}
       <div class="row" style="margin-top:12px"><button class="btn pri grow" id="mkDoc">Word report</button><button class="btn pri grow" id="mkPdf">Photo plans PDF</button></div></div>` : '<div class="empty">Add a building first.</div>'}
     <div class="card"><h3>Polish the wording with Claude</h3><p class="muted">Export the wording file for this building and give it (with the Word draft) to Claude in your Dilapp project. Claude returns the same file with polished, single-voice text. Import it here and regenerate the report.</p>
@@ -766,9 +766,12 @@ function renderReport() {
   $('#wx').onclick = () => b && exportWording(b);
   $('#wi').onclick = importWording;
   $('#delJob').onclick = async () => {
-    if (!(await ask(`Delete "${P.name}" and all its photos from this phone? Make a backup first if you need it.`, 'Delete', true))) return;
+    const n = J().photos.length;
+    if (!(await ask(`Delete "${P.name}" and its ${n} photo${n === 1 ? '' : 's'} from this phone? This cannot be undone. Only do this once your photos have been sent to the job lead (or you are the lead and have saved a full backup and the reports).`, 'Delete', true))) return;
+    busy('Deleting job');
     for (const st of ['photos', 'levels', 'plans', 'sources', 'buildings']) for (const r of await DB.byProject(st, S.pid)) await DB.del(st, r.id);
-    await DB.del('projects', S.pid); S.pid = null; S.job = null; LS.set('pp_project', ''); render();
+    await DB.del('projects', S.pid); S.pid = null; S.job = null; LS.set('pp_project', ''); done(); render();
+    try { const u = await DB.usage(); toast(u && u.usage != null ? `Job deleted. App now uses about ${Math.round(u.usage / 1048576)} MB.` : 'Job deleted.'); } catch (e) { toast('Job deleted.'); }
   };
 }
 
