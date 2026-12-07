@@ -55,12 +55,13 @@ async function downscale(blob, max, q = 0.84) {
 async function shareFile(blob, name, info = '') {
   const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
   const url = URL.createObjectURL(blob);
-  const canShare = navigator.canShare && navigator.canShare({ files: [file] });
-  const s = sheet(`<h3>${E(name)}</h3><p class="muted">${(blob.size / 1048576).toFixed(1)} MB ready.</p>${info}
-    <div class="row" style="margin-top:12px">${canShare ? '<button class="btn pri grow" data-a="share">Share / Save to Files…</button>' : ''}<a class="btn grow" style="text-align:center;text-decoration:none" href="${url}" download="${E(name)}">Download</a></div>
+  const ua = navigator.userAgent, mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
+  const canShare = mobile && navigator.canShare && navigator.canShare({ files: [file] });
+  const s = sheet(`<h3>${E(name)}</h3><p class="muted">${(blob.size / 1048576).toFixed(1)} MB ready.${mobile ? '' : ' Download it, then email it or save it to OneDrive. On the phone, tap Open job file and pick it from Mail\'s attachment (Save to Files) or from OneDrive.'}</p>${info}
+    <div class="row" style="margin-top:12px">${canShare ? '<button class="btn pri grow" data-a="share">Share / Save to Files…</button>' : ''}<a class="btn ${canShare ? '' : 'pri '}grow" style="text-align:center;text-decoration:none" href="${url}" download="${E(name)}" data-a="dl">Download</a></div>
     <button class="btn block" style="margin-top:8px" data-a="close">Done</button>`);
   const sb = s.querySelector('[data-a=share]');
-  if (sb) sb.onclick = async () => { try { await navigator.share({ files: [file], title: name }); } catch (e) { if (e.name !== 'AbortError') toast('Sharing failed: ' + e.message); } };
+  if (sb) sb.onclick = async () => { try { await navigator.share({ files: [file], title: name }); } catch (e) { if (e.name !== 'AbortError') { toast('Sharing not available here, downloading instead'); s.querySelector('[data-a=dl]').click(); } } };
   s.querySelector('[data-a=close]').onclick = () => s.close();
   $$('[data-copy]', s).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch (e) { toast(b.dataset.copy); } });
 }
