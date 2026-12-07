@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v11 (8 Dec 2026)';
+const APP_VERSION = 'v12 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -384,9 +384,11 @@ const VLOG = [];
 function vlog(m) { const t = new Date(); VLOG.push(`${t.toLocaleTimeString('en-AU', { hour12: false })}.${String(t.getMilliseconds()).padStart(3, '0')} ${m}`); if (VLOG.length > 150) VLOG.shift(); }
 const VOICE = {
   ios: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)),
-  mode() { return LS.get('pp_vmode', '') || (this.ios ? 'tap' : 'hold'); },
-  interim() { return LS.get('pp_vinterim', '0') === '1'; },
-  reset() { return LS.get('pp_vreset', '1') === '1'; },
+  // defaults are the settings that recorded reliably the first time on iPhone (v9/v10); the voice log can change them for testing
+  mode() { return LS.get('pp_vmode2', 'hold'); },
+  continuous() { return LS.get('pp_vcont', '1') === '1'; },
+  interim() { return LS.get('pp_vinterim2', '1') === '1'; },
+  reset() { return LS.get('pp_vreset2', '0') === '1'; },
   // iOS: open and close the microphone after a recording so the next one starts from a recording-ready audio state
   async afterUse() {
     if (!this.ios || !this.reset() || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
@@ -399,13 +401,15 @@ function voiceLogSheet() {
   const m = VOICE.mode();
   const s = sheet(`<h3>Voice log</h3><p class="muted">App ${APP_VERSION}. Screenshot this after a recording that fails.</p>
     <div class="row" style="margin:6px 0"><button class="btn sm ${m === 'tap' ? 'pri' : ''}" data-m="tap">Tap to talk</button><button class="btn sm ${m === 'hold' ? 'pri' : ''}" data-m="hold">Hold to talk</button></div>
-    <label class="f"><input type="checkbox" id="vr" ${VOICE.reset() ? 'checked' : ''}> Reset the mic after each recording (iPhone)</label>
-    <label class="f"><input type="checkbox" id="vi" ${VOICE.interim() ? 'checked' : ''}> Show words while speaking (iPhone)</label>
+    <label class="f"><input type="checkbox" id="vc" ${VOICE.continuous() ? 'checked' : ''}> Keep listening through pauses</label>
+    <label class="f"><input type="checkbox" id="vi" ${VOICE.interim() ? 'checked' : ''}> Show words while speaking</label>
+    <label class="f"><input type="checkbox" id="vr" ${VOICE.reset() ? 'checked' : ''}> Reset the mic after each recording (experimental)</label>
     <pre style="white-space:pre-wrap;font-size:11px;max-height:45vh;overflow:auto;background:#f4f6f8;padding:8px;border-radius:6px">${E(VLOG.join('\n') || 'Nothing yet')}</pre>
     <div class="row"><button class="btn grow" data-a="clr">Clear log</button><button class="btn pri grow" data-a="x">Close</button></div>`);
-  $$('[data-m]', s).forEach(b => b.onclick = () => { LS.set('pp_vmode', b.dataset.m); toast('Voice mode changes on the next photo you open'); s.close(); });
-  $('#vr', s).onchange = e => LS.set('pp_vreset', e.target.checked ? '1' : '0');
-  $('#vi', s).onchange = e => LS.set('pp_vinterim', e.target.checked ? '1' : '0');
+  $$('[data-m]', s).forEach(b => b.onclick = () => { LS.set('pp_vmode2', b.dataset.m); toast('Voice mode changes on the next photo you open'); s.close(); });
+  $('#vr', s).onchange = e => LS.set('pp_vreset2', e.target.checked ? '1' : '0');
+  $('#vi', s).onchange = e => LS.set('pp_vinterim2', e.target.checked ? '1' : '0');
+  $('#vc', s).onchange = e => LS.set('pp_vcont', e.target.checked ? '1' : '0');
   s.querySelector('[data-a=clr]').onclick = () => { VLOG.length = 0; s.close(); };
   s.querySelector('[data-a=x]').onclick = () => s.close();
 }
@@ -474,7 +478,7 @@ function photoSheet(p, isNew) {
     };
     const session = () => {
       const g = ++gen;
-      const rec = new SR(); rec.lang = 'en-AU'; rec.continuous = !IOS; rec.interimResults = !IOS || VOICE.interim();
+      const rec = new SR(); rec.lang = 'en-AU'; rec.continuous = VOICE.continuous(); rec.interimResults = VOICE.interim();
       vlog(`new recogniser #${g} (continuous ${rec.continuous}, interim ${rec.interimResults})`);
       ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch'].forEach(t => rec['on' + t] = () => { if (t === 'start' || t === 'audiostart') clearTimeout(startDog); vlog(`#${g} ${t}`); });
       rec.onresult = ev => { if (g !== gen) return; let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' '; current = t; gotAny = true; vlog(`#${g} result (${ev.results.length}${ev.results[ev.results.length - 1].isFinal ? ', final' : ''})`); show(); };
