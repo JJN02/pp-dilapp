@@ -135,7 +135,7 @@ const Maps = {
           let sd = srcDocs.get(plan.sourceId);
           if (!sd) { const src = await DB.get('sources', plan.sourceId); sd = await PDFDocument.load(await src.blob.arrayBuffer(), { ignoreEncryption: true }); srcDocs.set(plan.sourceId, sd); }
           const sp = sd.getPage(plan.pageIndex || 0);
-          if (!sp.getRotation().angle) {
+          if (!sp.getRotation().angle && !plan.turn) {
             const [x0, y0, x1, y1] = plan.view, c = plan.crop || { u0: 0, v0: 0, u1: 1, v1: 1 };
             const bb = { left: x0 + c.u0 * (x1 - x0), right: x0 + c.u1 * (x1 - x0), top: y1 - c.v0 * (y1 - y0), bottom: y1 - c.v1 * (y1 - y0) };
             const [ep] = await doc.embedPages([sp], [bb]);

@@ -555,12 +555,19 @@ function planWizard(level) {
     });
     v.setImage(c, c.width, c.height);
     foot.innerHTML = `${isPdf ? `<button class="btn sm" data-a="pp">‹</button><span class="muted">Page ${W.pdf.page} of ${W.pdf.n}</span><button class="btn sm" data-a="pn">›</button>` : `<button class="btn sm" data-a="mode">${W.mode === 'quad' ? 'Crop only (no straightening)' : 'Straighten (4 corners)'}</button>`}
-      <button class="btn sm" data-a="all">Whole ${isPdf ? 'page' : 'image'}</button><span class="grow"></span><button class="btn pri" data-a="next">Next</button>`;
+      <button class="btn sm" data-a="all">Whole ${isPdf ? 'page' : 'image'}</button><button class="btn sm" data-a="rot" title="Rotate 90° clockwise">⟳ 90°${isPdf && W.turn ? ` (${W.turn}°)` : ''}</button><span class="grow"></span><button class="btn pri" data-a="next">Next</button>`;
     if (isPdf) {
       foot.querySelector('[data-a=pp]').onclick = () => { if (W.pdf.page > 1) { W.pdf.page--; pdfPage(); } };
       foot.querySelector('[data-a=pn]').onclick = () => { if (W.pdf.page < W.pdf.n) { W.pdf.page++; pdfPage(); } };
     } else foot.querySelector('[data-a=mode]').onclick = () => { W.mode = W.mode === 'quad' ? 'rect' : 'quad'; if (W.mode === 'rect') { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); W.quad = [[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)], [Math.min(...xs), Math.max(...ys)]]; } stepCrop(false); };
     foot.querySelector('[data-a=all]').onclick = () => { W.quad = [[0, 0], [1, 0], [1, 1], [0, 1]]; v.redraw(); };
+    foot.querySelector('[data-a=rot]').onclick = () => {
+      if (isPdf) { W.turn = ((W.turn || 0) + 90) % 360; toast(W.turn ? `Plan will be turned ${W.turn}° clockwise after cropping` : 'No rotation'); stepCrop(true); return; }
+      W.srcCanvas = rot90(W.srcCanvas);
+      W.quad = W.quad.map(([u, w]) => [1 - w, u]); if (W.mode === 'quad') W.quad = [W.quad[3], W.quad[0], W.quad[1], W.quad[2]];
+      else { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); W.quad = [[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)], [Math.min(...xs), Math.max(...ys)]]; }
+      stepCrop(false);
+    };
     foot.querySelector('[data-a=next]').onclick = async () => {
       busy('Preparing plan');
       try {
@@ -574,6 +581,7 @@ function planWizard(level) {
           const ctx = out.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
           await W.pdf.pageObj.render({ canvasContext: ctx, viewport: vp }).promise;
           W.out = out; W.crop = cr; W.pxPerPt = sc; W.view = W.pdf.pageObj.view; W.rot = W.pdf.pageObj.rotate;
+          for (let t = 0; t < (W.turn || 0); t += 90) W.out = rot90(W.out);
         } else if (W.mode === 'quad') W.out = warp(W.srcCanvas, W.quad);
         else { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); const x0 = Math.min(...xs) * c.width, y0 = Math.min(...ys) * c.height, w = (Math.max(...xs) - Math.min(...xs)) * c.width, h = (Math.max(...ys) - Math.min(...ys)) * c.height; const o = document.createElement('canvas'); o.width = Math.round(w); o.height = Math.round(h); o.getContext('2d').drawImage(c, x0, y0, w, h, 0, 0, o.width, o.height); W.out = o; }
         done(); stepScale();
@@ -632,7 +640,7 @@ function planWizard(level) {
     busy('Saving plan');
     const blob = await canvasBlob(W.out, 'image/jpeg', 0.88);
     const plan = { id: DB.uid(), projectId: S.pid, name: `${bById(level.buildingId).name} ${level.name}`, kind: W.kind === 'pdf' ? 'pdf' : W.kind, raster: blob, w: W.out.width, h: W.out.height, scale: W.scale || null, north: W.north || 0, rv: Date.now() };
-    if (W.kind === 'pdf') Object.assign(plan, { sourceId: W.pdf.src.id, pageIndex: W.pdf.page - 1, view: W.view, crop: W.crop, rot: W.rot });
+    if (W.kind === 'pdf') Object.assign(plan, { sourceId: W.pdf.src.id, pageIndex: W.pdf.page - 1, view: W.view, crop: W.crop, rot: W.rot, turn: W.turn || 0 });
     await save('plans', plan); J().plans.push(plan);
     level.planId = plan.id; await save('levels', level);
     done(); finish();
@@ -656,6 +664,11 @@ function planWizard(level) {
   }
   async function finish() { if (W.v) W.v.destroy(); s.remove(); await loadJob(S.pid); toast('Plan saved'); render(); }
   stepSource();
+}
+// rotate a canvas 90 degrees clockwise
+function rot90(src) {
+  const o = document.createElement('canvas'); o.width = src.height; o.height = src.width;
+  const x = o.getContext('2d'); x.translate(o.width, 0); x.rotate(Math.PI / 2); x.drawImage(src, 0, 0); return o;
 }
 // perspective warp of a quad (normalised corners TL,TR,BR,BL) to a rectangle
 function warp(src, quad) {
