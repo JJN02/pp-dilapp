@@ -91,6 +91,8 @@ const J = () => S.job;
 const bById = id => J().buildings.find(b => b.id === id);
 const lById = id => J().levels.find(l => l.id === id);
 const planOf = l => l && J().plans.find(p => p.id === l.planId);
+const photoPlanId = (p, l) => Maps.photoPlanId(p, l || lById(p.levelId));
+const levelSheets = (l, photos) => Maps.levelSheets(J(), l, photos);
 const levelsOf = bid => J().levels.filter(l => l.buildingId === bid).sort((a, b) => a.order - b.order);
 
 /* ---------- shell ---------- */
@@ -227,7 +229,7 @@ async function renderCapture() {
   $('#shoot').onclick = () => shoot();
   if (plan) {
     const img = await Maps.raster(plan);
-    const levelPhotos = () => J().photos.filter(p => p.levelId === S.capL);
+    const levelPhotos = () => J().photos.filter(p => p.levelId === S.capL && photoPlanId(p, level) === plan.id);
     S.viewer = new Viewer($('#capView'), {
       hint: S.cur ? '' : 'Tap where you are standing. Aim the phone (compass on) or drag the arrow tip to set the direction.',
       draw: (svg, v) => {
@@ -290,7 +292,7 @@ async function shoot() {
   const plan = planOf(level);
   if (plan && !S.cur) toast('Tip: tap your position on the plan first. Saving without a position for now.');
   const dir = liveDir();
-  const snap = { u: S.cur ? S.cur.u : null, v: S.cur ? S.cur.v : null, dir: S.cur ? dir : null, heading: C.on && C.mag != null ? trueBearing(level) : null, pitch: C.pitch, manual: S.manualDir != null };
+  const snap = { planId: level.planId || null, u: S.cur ? S.cur.u : null, v: S.cur ? S.cur.v : null, dir: S.cur ? dir : null, heading: C.on && C.mag != null ? trueBearing(level) : null, pitch: C.pitch, manual: S.manualDir != null };
   C.wasOn = C.on;
   const f = await pickFile('image/*', true);
   if (!f) return;
@@ -377,7 +379,7 @@ function moveBar(p) {
   const bar = $('#cap .bar'); if (!bar) return;
   bar.innerHTML = `<div class="grow muted">Moving photo ${p.num}: tap the new position and drag the arrow.</div><button class="btn" id="mvC">Cancel</button><button class="btn pri" id="mvS">Save</button>`;
   $('#mvC').onclick = () => { S.moving = null; S.selPhoto = null; S.cur = null; S.manualDir = null; render(); };
-  $('#mvS').onclick = async () => { if (S.cur) { p.u = S.cur.u; p.v = S.cur.v; } p.dir = liveDir(); await save('photos', p); S.moving = null; S.selPhoto = null; S.cur = null; S.manualDir = null; toast('Position saved'); render(); };
+  $('#mvS').onclick = async () => { if (S.cur) { p.u = S.cur.u; p.v = S.cur.v; p.planId = (lById(p.levelId) || {}).planId || p.planId; } p.dir = liveDir(); await save('photos', p); S.moving = null; S.selPhoto = null; S.cur = null; S.manualDir = null; toast('Position saved'); render(); };
 }
 
 /* ---------- buildings, levels, team ---------- */
@@ -670,6 +672,7 @@ function planWizard(level) {
     const plan = { id: DB.uid(), projectId: S.pid, name: `${bById(level.buildingId).name} ${level.name}`, kind: W.kind === 'pdf' ? 'pdf' : W.kind, raster: blob, w: W.out.width, h: W.out.height, scale: W.scale || null, north: W.north || 0, rv: Date.now() };
     if (W.kind === 'pdf') Object.assign(plan, { sourceId: W.pdf.src.id, pageIndex: W.pdf.page - 1, view: W.view, crop: W.crop, rot: W.rot, turn: W.turn || 0 });
     await save('plans', plan); J().plans.push(plan);
+    for (const p of J().photos.filter(p => p.levelId === level.id && (!p.planId || p.planId === level.planId))) { p.planId = plan.id; await save('photos', p); }
     level.planId = plan.id; await save('levels', level);
     done(); finish();
   }
@@ -795,7 +798,7 @@ function renderReport() {
       catch (e) { done(); console.error(e); toast('Report failed: ' + e.message, 5000); }
     };
     $('#mkPdf').onclick = async () => {
-      const sheets = levelsOf(b.id).map(l => ({ building: b, level: l, plan: planOf(l), photos: j.photos.filter(p => p.levelId === l.id && p.include !== false) })).filter(x => x.plan && x.photos.length);
+      const sheets = levelsOf(b.id).flatMap(l => levelSheets(l, j.photos.filter(p => p.levelId === l.id && p.include !== false)).map(x => ({ building: b, ...x }))).filter(x => x.photos.length);
       if (!sheets.length) return toast('No levels with a plan and photos yet');
       busy('Building photo plans');
       try { const bytes = await Maps.buildPdf(j, sheets, { title: b.name, date: new Date(P.reportDate || Date.now()).toLocaleDateString('en-AU') }); done(); shareFile(new Blob([bytes], { type: 'application/pdf' }), fname(`${P.projectNo ? P.projectNo + ' ' : ''}${b.name} - Photo Location Plans Rev ${P.rev || 'A'}.pdf`)); }
@@ -870,6 +873,9 @@ async function exportJob(kind) {
       for (const s of await DB.byProject('sources', S.pid)) { zip.file(`sources/${s.id}.pdf`, s.blob); data.sources.push(strip(s, ['blob'])); }
     } else {
       data.buildings = j.buildings; data.levels = j.levels; // so ids resolve even if the lead renamed things
+      const mine = j.photos.filter(p => !me() || !p.inspector || p.inspector === me());
+      const ids = new Set(mine.map(p => photoPlanId(p)).filter(Boolean));
+      for (const p of j.plans.filter(p => ids.has(p.id))) { if (p.raster) zip.file(`plans/${p.id}.jpg`, p.raster); data.plans.push(strip(p, ['raster'])); }
     }
     let photos = j.photos;
     if (kind === 'setup') photos = [];
@@ -905,7 +911,9 @@ async function importFile() {
       if (master) { if (st === 'levels' && ex.compassOffset && !r.compassOffset) r.compassOffset = ex.compassOffset; if (st === 'levels' && !r.planId && ex.planId) r.planId = ex.planId; await DB.put(st, r); }
       else if (st === 'levels' && !ex.planId && r.planId) { ex.planId = r.planId; await DB.put(st, ex); }
     }
-    for (const p of d.plans || []) if (master || await newer('plans', p)) { const fz = zip.file(`plans/${p.id}.jpg`); if (fz) p.raster = new Blob([await fz.async('uint8array')], { type: 'image/jpeg' }); await DB.put('plans', p); }
+    const sentLv = new Map((d.levels || []).map(l => [l.id, l]));
+    if (!master) for (const p of d.photos || []) if (!p.planId && sentLv.get(p.levelId)) p.planId = sentLv.get(p.levelId).planId || null;
+    for (const p of d.plans || []) if (master ? true : !(await DB.get('plans', p.id))) { const fz = zip.file(`plans/${p.id}.jpg`); if (fz) p.raster = new Blob([await fz.async('uint8array')], { type: 'image/jpeg' }); await DB.put('plans', p); }
     for (const s of d.sources || []) { const fz = zip.file(`sources/${s.id}.pdf`); if (fz) { s.blob = new Blob([await fz.async('uint8array')], { type: 'application/pdf' }); await DB.put('sources', s); } }
     let np = 0, i = 0;
     for (const p of d.photos || []) {

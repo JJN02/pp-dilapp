@@ -42,6 +42,15 @@ const Maps = {
   },
 
   // ----- canvas render (used for the Word report figures and previews) -----
+  // which plan a photo was placed on (older photos: the level's plan)
+  photoPlanId(p, l) { return p.planId || (l || {}).planId; },
+  // one map sheet per plan used on a level: normally one, two if two people set different plans for the same level
+  levelSheets(job, l, photos) {
+    const groups = new Map();
+    for (const p of photos) { const pid = this.photoPlanId(p, l); if (!pid) continue; if (!groups.has(pid)) groups.set(pid, []); groups.get(pid).push(p); }
+    const ids = [...groups.keys()].sort((a, b) => (a === l.planId ? -1 : b === l.planId ? 1 : 0));
+    return ids.map((id, i) => ({ plan: job.plans.find(x => x.id === id), photos: groups.get(id), level: ids.length > 1 ? { ...l, name: `${l.name} (plan ${i + 1})` } : l })).filter(x => x.plan);
+  },
   async renderCanvas(plan, photos, opts = {}) {
     const img = await this.raster(plan);
     const maxW = opts.maxW || 2200;

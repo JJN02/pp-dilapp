@@ -109,16 +109,16 @@ const Docx = (() => {
     let figs = '';
     let fi = 0;
     for (const l of levels) {
-      const lp = photosAll.filter(p => p.levelId === l.id);
-      const plan = job.plans.find(p => p.id === l.planId);
-      if (!plan || !lp.length) continue;
+      for (const sh of Maps.levelSheets(job, l, photosAll.filter(p => p.levelId === l.id))) {
+      const { plan, photos: lp } = sh, lname = sh.level.name;
       fi++;
-      progress(`Drawing plan ${l.name}`);
+      progress(`Drawing plan ${lname}`);
       const c = await Maps.renderCanvas(plan, lp, { maxW: 2400, fade: 0.8 });
       const blob = await canvasBlob(c, 'image/jpeg', 0.88);
       const [w, h] = fitBox(c.width, c.height, 18.0, 22.0);
       figs += para(pkg.image(new Uint8Array(await blob.arrayBuffer()), 'jpeg', w, h), { align: 'center', keepNext: true, pageBreakBefore: fi > 1 });
-      figs += para(run(`Figure A${fi}: ${building.name}, ${l.name} - photo locations and directions`, { bold: true, size: 9 }), { align: 'center', spacing: [80, 200] });
+      figs += para(run(`Figure A${fi}: ${building.name}, ${lname} - photo locations and directions`, { bold: true, size: 9 }), { align: 'center', spacing: [80, 200] });
+      }
     }
     if (!fi) figs = B('No photo location plans recorded.');
     else figs += B('Each numbered marker shows where a photograph was taken and the arrow shows the direction of view. An editable PDF of these plans is issued with this report.', { italic: true, size: 8 });
@@ -146,7 +146,7 @@ const Docx = (() => {
             const [w, h] = fitBox(p.w || 4, p.h || 3, boxW, boxH);
             im = para(pkg.image(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [60, 40] });
           }
-          const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === l.planId) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === l.planId), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
+          const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
           const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run(p.description ? `  ${p.description}` : '', { size: 9 }), { spacing: [0, 0], align: 'left' })
             + para(run(meta, { size: 7.5, color: '6D7278' }), { spacing: [0, 160], align: 'left' });
           row.push(im + cap);
