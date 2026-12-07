@@ -1,5 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
+const APP_VERSION = 'v10 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -83,8 +84,18 @@ function number() {
   const lo = new Map(J.levels.map(l => [l.id, l.order]));
   for (const b of J.buildings) {
     const ps = J.photos.filter(p => p.buildingId === b.id).sort((x, y) => (lo.get(x.levelId) ?? 0) - (lo.get(y.levelId) ?? 0) || (x.seq ?? 0) - (y.seq ?? 0) || String(x.takenAt).localeCompare(String(y.takenAt)));
-    ps.forEach((p, i) => { p.num = i + 1; });
+    if (!b.numLock) { ps.forEach((p, i) => { p.num = i + 1; }); continue; }
+    // locked (after issue): locked photos keep their number; anything new goes on the end, in the order it was taken
+    let n = Math.max(0, ...ps.map(p => p.lockedNum || 0));
+    ps.forEach(p => { if (p.lockedNum) p.num = p.lockedNum; });
+    ps.filter(p => !p.lockedNum).sort((x, y) => (x.seq ?? 0) - (y.seq ?? 0) || String(x.takenAt).localeCompare(String(y.takenAt))).forEach(p => { p.num = ++n; });
   }
+}
+// in a locked building, fix the numbers of photos added since the last issue. Done when the report or PDF is made (the issue),
+// not on each phone, so two people adding photos on a revisit never claim the same number.
+async function freezeLocked() {
+  const j = J(); if (!j) return;
+  for (const b of j.buildings.filter(b => b.numLock)) for (const p of j.photos.filter(p => p.buildingId === b.id && !p.lockedNum)) { p.lockedNum = p.num; await save('photos', p); }
 }
 async function save(store, obj) { obj.updatedAt = now(); obj.projectId = obj.projectId || S.pid; await DB.put(store, obj); return obj; }
 const J = () => S.job;
@@ -120,7 +131,7 @@ async function renderProjects() {
     ${!me() ? `<div class="warnbox">Add your name in <b>Settings</b> first. It goes on your photos and tells the team which levels are yours.</div>` : ''}
     <div class="row" style="margin-bottom:12px"><button class="btn pri grow" data-a="new">New job</button><button class="btn grow" data-a="imp">Open job file</button></div>
     <div class="card list">${ps.length ? ps.map(p => `<div class="it"><div class="grow"><b>${E(p.name)}</b><div class="muted">${E(p.client || '')} ${p.projectNo ? '· ' + E(p.projectNo) : ''}</div></div><button class="btn sm" data-open="${p.id}">Open</button></div>`).join('') : '<div class="empty">No jobs yet. Start a new job, or open a job file the job lead shared with you.</div>'}</div>
-    <p class="muted">Everything is stored on this phone only. Add this page to your Home Screen (Share › Add to Home Screen) so iOS keeps the data and the app works offline.</p></div>`;
+    <p class="muted">Everything is stored on this phone only. Add this page to your Home Screen (Share › Add to Home Screen) so iOS keeps the data and the app works offline.</p><p class="muted" style="text-align:center">App version ${APP_VERSION}</p></div>`;
   main.querySelector('[data-a=new]').onclick = newProject;
   main.querySelector('[data-a=imp]').onclick = importFile;
   $$('[data-open]', main).forEach(b => b.onclick = () => openProject(b.dataset.open));
@@ -144,7 +155,7 @@ async function newProject() {
   };
 }
 function settingsSheet() {
-  const s = sheet(`<h2>Settings (this phone)</h2>
+  const s = sheet(`<h2>Settings (this phone)</h2><p class="muted">App version ${APP_VERSION}</p>
     <label class="f">Your name</label><input type="text" id="st_me" value="${E(me())}" placeholder="e.g. Jarrod Novosel">
     <label class="f">Compass declination (degrees east). Brisbane is about 11.</label><input type="number" id="st_dec" value="${E(LS.get('pp_decl', '11'))}" step="0.1">
     <p class="muted">Voice notes are tidied on the phone (units, filler words, capitals). Send the wording file from the Report tab to Claude for a full professional polish, then import it back.</p>
@@ -413,33 +424,55 @@ function photoSheet(p, isNew) {
   s.querySelector('[data-a=clear]').onclick = () => { ta.value = ''; p.raw = ''; toast('Cleared. Hold the button to record again.'); };
   const mic = $('#mic', s);
   if (SR) {
-    // iOS Safari sometimes never fires 'end' after stop(), which left the old session hanging and blocked the next one.
-    // Each hold now starts a fresh session; a stop that has not ended within 1.2 s is aborted and tidied up here.
-    let base = '', heard = '', gen = 0, endTimer = 0;
-    const finish = (g) => {
-      if (g !== gen) return; gen++; clearTimeout(endTimer);
-      const r = REC; REC = null; if (r) { r.onresult = r.onerror = r.onend = null; }
-      mic.classList.remove('rec'); mic.textContent = '● Hold to talk';
-      if (heard.trim()) { ta.value = ((base ? base + ' ' : '') + heard).replace(/\s+/g, ' ').trim(); polish(); }
+    // Hold to talk. iOS Safari is unreliable when a recogniser is reused, restarted before the last one has ended,
+    // or left in continuous mode, so on iOS each hold runs short single-phrase sessions back to back while the button
+    // is held, never starts one before the previous has ended, and force-finishes a session that does not end.
+    const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+    let base = '', committed = '', current = '', held = false, gen = 0, endTimer = 0, dog = 0, gotAny = false;
+    const show = () => { ta.value = [base, committed, current].map(x => x.trim()).filter(Boolean).join(' ').replace(/\s+/g, ' '); };
+    const idle = () => { mic.classList.remove('rec'); mic.textContent = '● Hold to talk'; };
+    const wrapUp = () => {
+      clearTimeout(endTimer); clearTimeout(dog); idle();
+      committed = (committed + ' ' + current).trim(); current = ''; show();
+      if (committed) polish();
+    };
+    const session = () => {
+      const g = ++gen;
+      const rec = new SR(); rec.lang = 'en-AU'; rec.continuous = !IOS; rec.interimResults = true;
+      rec.onresult = ev => { if (g !== gen) return; let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' '; current = t; gotAny = true; show(); };
+      rec.onerror = ev => { if (g !== gen) return; if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') { held = false; toast('Microphone or speech permission is off. Tap the text box and use the keyboard microphone instead.', 5000); } else if (ev.error !== 'aborted' && ev.error !== 'no-speech') toast('Voice: ' + ev.error); };
+      rec.onend = () => {
+        if (g !== gen) return; REC = null;
+        committed = (committed + ' ' + current).trim(); current = '';
+        if (held) setTimeout(() => { if (held && !REC) session(); else if (!REC) wrapUp(); }, 120); // still holding: keep listening
+        else wrapUp();
+      };
+      REC = rec;
+      try { rec.start(); mic.classList.add('rec'); mic.textContent = 'Listening… release to finish'; }
+      catch (x) { REC = null; held = false; idle(); toast('Voice not available: ' + x.message); }
     };
     const startR = e => {
       e.preventDefault();
-      if (REC) { try { REC.onresult = REC.onerror = REC.onend = null; REC.abort(); } catch (x) {} REC = null; }
-      clearTimeout(endTimer);
       try { mic.setPointerCapture(e.pointerId); } catch (x) {}
-      base = ta.value.trim(); heard = '';
-      const g = ++gen;
-      const rec = new SR(); rec.lang = 'en-AU'; rec.continuous = true; rec.interimResults = true;
-      rec.onresult = ev => { if (g !== gen) return; let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' '; heard = t; ta.value = ((base ? base + ' ' : '') + heard).replace(/\s+/g, ' ').trim(); };
-      rec.onerror = ev => { if (g !== gen) return; if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('Microphone permission is off. Use the keyboard microphone instead.'); else if (ev.error !== 'aborted' && ev.error !== 'no-speech') toast('Voice: ' + ev.error); };
-      rec.onend = () => finish(g);
-      REC = rec;
-      try { rec.start(); mic.classList.add('rec'); mic.textContent = 'Listening… release to finish'; } catch (x) { REC = null; gen++; toast('Voice not available: ' + x.message); }
+      held = true; gotAny = false; clearTimeout(endTimer); clearTimeout(dog);
+      base = ta.value.trim(); committed = ''; current = '';
+      dog = setTimeout(() => { if (held && !gotAny) toast('Not hearing anything yet. If this keeps happening, tap the text box and use the keyboard microphone.', 5000); }, 6000);
+      if (REC) { // a previous session has not ended yet: stop it and start once it has
+        const old = REC; gen++; REC = null; old.onresult = old.onerror = null;
+        mic.textContent = 'One moment…';
+        let started = false; const go = () => { if (started) return; started = true; if (held) session(); };
+        old.onend = go; try { old.abort(); } catch (x) {} setTimeout(go, 500);
+        return;
+      }
+      session();
     };
     const stopR = () => {
-      if (!REC) return; const g = gen, r = REC;
+      held = false;
+      if (!REC) return;
+      const r = REC, g = gen;
       try { r.stop(); } catch (x) {}
-      clearTimeout(endTimer); endTimer = setTimeout(() => { try { r.abort(); } catch (x) {} finish(g); }, 1200);
+      clearTimeout(endTimer);
+      endTimer = setTimeout(() => { if (g !== gen || REC !== r) return; gen++; REC = null; r.onresult = r.onerror = r.onend = null; try { r.abort(); } catch (x) {} wrapUp(); }, 1500);
     };
     mic.addEventListener('pointerdown', startR); mic.addEventListener('pointerup', stopR); mic.addEventListener('pointercancel', stopR); mic.addEventListener('contextmenu', e => e.preventDefault());
   } else mic.onclick = () => ta.focus();
@@ -852,6 +885,7 @@ function renderReport() {
       <p class="muted">${j.photos.filter(p => p.buildingId === b.id).length} photos. Each building gets its own report and its own photo plan set.</p>
       ${Wording.enabled() ? '<button class="btn block" id="draft">Draft description, observations and conclusions from the photos</button>' : ''}
       ${bt('description', 'Building description', 1)}${bt('observations', 'Observations', 1)}${bt('conclusions', 'Conclusions', 1)}
+      <label class="f" style="margin-top:12px"><input type="checkbox" id="numLock" ${b.numLock ? 'checked' : ''}> Lock photo numbers (after the report is issued)</label><p class="muted" style="margin-top:2px">${b.numLock ? 'Locked: existing photos keep their numbers. Photos added later go on the end.' : 'Off: photos are numbered in level order and renumber as photos are added.'}</p>
       <div class="row" style="margin-top:12px"><button class="btn pri grow" id="mkDoc">Word report</button><button class="btn pri grow" id="mkPdf">Photo plans PDF</button></div></div>` : '<div class="empty">Add a building first.</div>'}
     <div class="card"><h3>Polish the wording with Claude</h3><p class="muted">Export the wording file for this building and give it (with the Word draft) to Claude in your Dilapp project. Claude returns the same file with polished, single-voice text. Import it here and regenerate the report.</p>
       <div class="row"><button class="btn grow" id="wx">Export wording file</button><button class="btn grow" id="wi">Import polished wording</button></div></div>
@@ -869,12 +903,22 @@ function renderReport() {
       try { const o = await Wording.draftSections(b, P, lv, ps); Object.assign(b, o); await save('buildings', b); done(); render(); toast('Drafted. Please review before issuing.'); }
       catch (e) { done(); toast('Could not draft: ' + e.message); }
     };
+    $('#numLock').onchange = async e => {
+      if (e.target.checked) { b.numLock = true; await save('buildings', b); number(); await freezeLocked(); toast('Photo numbers locked for ' + b.name); }
+      else {
+        if (!(await ask('Unlock photo numbers? All photos in this building will be renumbered in level order.', 'Unlock'))) { e.target.checked = true; return; }
+        b.numLock = false; await save('buildings', b); for (const p of j.photos.filter(p => p.buildingId === b.id && p.lockedNum)) { delete p.lockedNum; await save('photos', p); } number();
+      }
+      render();
+    };
     $('#mkDoc').onclick = async () => {
+      await freezeLocked();
       busy('Building Word report');
       try { const blob = await Docx.build(j, b, { progress: busy, perRow: +P.perRow || 2 }); done(); shareFile(blob, fname(`${P.projectNo ? P.projectNo + ' ' : ''}${b.name} - ${P.reportType || 'Building Condition Report'} Rev ${P.rev || 'A'}.docx`)); }
       catch (e) { done(); console.error(e); toast('Report failed: ' + e.message, 5000); }
     };
     $('#mkPdf').onclick = async () => {
+      await freezeLocked();
       const sheets = levelsOf(b.id).flatMap(l => levelSheets(l, j.photos.filter(p => p.levelId === l.id && p.include !== false)).map(x => ({ building: b, ...x }))).filter(x => x.photos.length);
       if (!sheets.length) return toast('No levels with a plan and photos yet');
       busy('Building photo plans');
@@ -996,6 +1040,7 @@ async function importFile() {
     for (const p of d.photos || []) {
       busy(`Importing photo ${++i} of ${d.photos.length}`);
       if (!(await newer('photos', p))) continue;
+      { const ex = await DB.get('photos', p.id); if (ex && ex.lockedNum && !p.lockedNum) p.lockedNum = ex.lockedNum; }
       const a = zip.file(`photos/${p.id}.jpg`), t = zip.file(`thumbs/${p.id}.jpg`);
       if (a) p.blob = new Blob([await a.async('uint8array')], { type: 'image/jpeg' });
       if (t) p.thumb = new Blob([await t.async('uint8array')], { type: 'image/jpeg' });
@@ -1009,7 +1054,12 @@ async function importFile() {
 
 /* ---------- start ---------- */
 (async () => {
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    const had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded && !REC) { reloaded = true; location.reload(); } });
+  }
   try { if (S.pid) await loadJob(S.pid); } catch (e) { console.error(e); }
   if (S.pid && !S.job) S.pid = null;
   render();
