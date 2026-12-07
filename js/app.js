@@ -413,18 +413,34 @@ function photoSheet(p, isNew) {
   s.querySelector('[data-a=clear]').onclick = () => { ta.value = ''; p.raw = ''; toast('Cleared. Hold the button to record again.'); };
   const mic = $('#mic', s);
   if (SR) {
-    let base = '', finals = '';
-    const startR = e => {
-      e.preventDefault(); if (REC) return;
-      try { mic.setPointerCapture(e.pointerId); } catch (x) {}
-      base = ta.value.trim(); finals = '';
-      REC = new SR(); REC.lang = 'en-AU'; REC.continuous = true; REC.interimResults = true;
-      REC.onresult = ev => { let interim = ''; for (let i = ev.resultIndex; i < ev.results.length; i++) { const r = ev.results[i]; if (r.isFinal) finals += r[0].transcript + ' '; else interim += r[0].transcript; } ta.value = (base ? base + ' ' : '') + finals + interim; };
-      REC.onerror = ev => { if (ev.error === 'not-allowed') toast('Microphone permission is off. Use the keyboard microphone instead.'); else if (ev.error !== 'aborted' && ev.error !== 'no-speech') toast('Voice: ' + ev.error); };
-      REC.onend = () => { REC = null; mic.classList.remove('rec'); mic.textContent = '● Hold to talk'; if (finals.trim()) { ta.value = ((base ? base + ' ' : '') + finals).trim(); polish(); } };
-      try { REC.start(); mic.classList.add('rec'); mic.textContent = 'Listening… release to finish'; } catch (x) { REC = null; toast('Voice not available: ' + x.message); }
+    // iOS Safari sometimes never fires 'end' after stop(), which left the old session hanging and blocked the next one.
+    // Each hold now starts a fresh session; a stop that has not ended within 1.2 s is aborted and tidied up here.
+    let base = '', heard = '', gen = 0, endTimer = 0;
+    const finish = (g) => {
+      if (g !== gen) return; gen++; clearTimeout(endTimer);
+      const r = REC; REC = null; if (r) { r.onresult = r.onerror = r.onend = null; }
+      mic.classList.remove('rec'); mic.textContent = '● Hold to talk';
+      if (heard.trim()) { ta.value = ((base ? base + ' ' : '') + heard).replace(/\s+/g, ' ').trim(); polish(); }
     };
-    const stopR = () => { if (REC) { try { REC.stop(); } catch (x) {} } };
+    const startR = e => {
+      e.preventDefault();
+      if (REC) { try { REC.onresult = REC.onerror = REC.onend = null; REC.abort(); } catch (x) {} REC = null; }
+      clearTimeout(endTimer);
+      try { mic.setPointerCapture(e.pointerId); } catch (x) {}
+      base = ta.value.trim(); heard = '';
+      const g = ++gen;
+      const rec = new SR(); rec.lang = 'en-AU'; rec.continuous = true; rec.interimResults = true;
+      rec.onresult = ev => { if (g !== gen) return; let t = ''; for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript + ' '; heard = t; ta.value = ((base ? base + ' ' : '') + heard).replace(/\s+/g, ' ').trim(); };
+      rec.onerror = ev => { if (g !== gen) return; if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') toast('Microphone permission is off. Use the keyboard microphone instead.'); else if (ev.error !== 'aborted' && ev.error !== 'no-speech') toast('Voice: ' + ev.error); };
+      rec.onend = () => finish(g);
+      REC = rec;
+      try { rec.start(); mic.classList.add('rec'); mic.textContent = 'Listening… release to finish'; } catch (x) { REC = null; gen++; toast('Voice not available: ' + x.message); }
+    };
+    const stopR = () => {
+      if (!REC) return; const g = gen, r = REC;
+      try { r.stop(); } catch (x) {}
+      clearTimeout(endTimer); endTimer = setTimeout(() => { try { r.abort(); } catch (x) {} finish(g); }, 1200);
+    };
     mic.addEventListener('pointerdown', startR); mic.addEventListener('pointerup', stopR); mic.addEventListener('pointercancel', stopR); mic.addEventListener('contextmenu', e => e.preventDefault());
   } else mic.onclick = () => ta.focus();
   s.querySelector('[data-a=save]').onclick = async () => {
