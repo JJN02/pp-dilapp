@@ -102,7 +102,7 @@ function setHeader(title, btn) {
 $$('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; LS.set('pp_tab', S.tab); render(); });
 async function render() {
   if (S.viewer) { S.viewer.destroy(); S.viewer = null; }
-  stopCompass();
+  stopCompass(); if (REC) try { REC.abort(); } catch (x) {}
   if (!S.pid || !J()) { $('#tabs').hidden = true; return renderProjects(); }
   $('#tabs').hidden = false;
   $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
@@ -154,28 +154,41 @@ function settingsSheet() {
 }
 
 /* ---------- compass ---------- */
-const C = { on: false, mag: null, pitch: null, handler: null };
+// Battery: the compass only listens while it is switched on, the Capture screen is showing and the app is in front.
+// Screen updates are limited to one per frame and only when the heading moves by half a degree or more.
+// It switches itself off after 5 minutes with no taps.
+const C = { on: false, want: false, granted: false, mag: null, pitch: null, handler: null, drawn: null, raf: 0, idle: 0 };
+function compassIdle() { clearTimeout(C.idle); if (C.want) C.idle = setTimeout(() => { C.want = false; stopCompass(); C.mag = null; if (S.tab === 'capture') render(); toast('Compass switched off to save battery'); }, 5 * 60e3); }
+document.addEventListener('pointerdown', () => { if (C.want) compassIdle(); }, { passive: true });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { stopCompass(); if (typeof REC !== 'undefined' && REC) try { REC.abort(); } catch (x) {} } else if (C.want && S.tab === 'capture' && S.viewer) startCompass(); });
 async function startCompass() {
+  if (C.on) return true;
   try {
-    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    if (!C.granted && typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
       const r = await DeviceOrientationEvent.requestPermission();
       if (r !== 'granted') { toast('Compass permission was not given. Drag the arrow to set direction.'); return false; }
     }
   } catch (e) { toast('Compass unavailable: ' + e.message); return false; }
+  C.granted = true;
   C.handler = e => {
     let hdg = null;
     if (e.webkitCompassHeading != null && !isNaN(e.webkitCompassHeading)) hdg = e.webkitCompassHeading;
     else if (e.absolute && e.alpha != null) hdg = cameraHeading(e.alpha, e.beta, e.gamma);
     if (hdg == null) return;
     C.mag = smooth(C.mag, hdg); C.pitch = e.beta != null ? e.beta - 90 : null;
-    if (S.viewer && S.manualDir == null) S.viewer.redraw();
-    const r = $('#compassRead'); if (r) r.textContent = `${Math.round(trueBearing())}° ${Maps.compassName(trueBearing())}`;
+    if (C.drawn != null && Math.abs(((C.mag - C.drawn + 540) % 360) - 180) < 0.5) return;
+    if (C.raf) return;
+    C.raf = requestAnimationFrame(() => {
+      C.raf = 0; C.drawn = C.mag;
+      if (S.viewer && S.manualDir == null) S.viewer.redraw();
+      const r = $('#compassRead'); if (r) r.textContent = `${Math.round(trueBearing())}° ${Maps.compassName(trueBearing())}`;
+    });
   };
   if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', C.handler);
   else window.addEventListener('deviceorientation', C.handler);
   C.on = true; return true;
 }
-function stopCompass() { if (C.handler) { window.removeEventListener('deviceorientationabsolute', C.handler); window.removeEventListener('deviceorientation', C.handler); } C.on = false; C.handler = null; }
+function stopCompass() { if (C.handler) { window.removeEventListener('deviceorientationabsolute', C.handler); window.removeEventListener('deviceorientation', C.handler); } if (C.raf) cancelAnimationFrame(C.raf); C.raf = 0; C.drawn = null; C.on = false; C.handler = null; }
 function smooth(prev, v) { if (prev == null) return v; let d = ((v - prev + 540) % 360) - 180; return (prev + d * 0.25 + 360) % 360; }
 function cameraHeading(a, b, g) {
   const r = Math.PI / 180, cA = Math.cos(a * r), sA = Math.sin(a * r), cB = Math.cos(b * r), sB = Math.sin(b * r), cG = Math.cos(g * r), sG = Math.sin(g * r);
@@ -201,15 +214,15 @@ async function renderCapture() {
     <div class="sel"><select id="selB">${j.buildings.map(b => `<option value="${b.id}" ${b.id === S.capB ? 'selected' : ''}>${E(b.name)}</option>`).join('')}</select>
       <select id="selL">${lv.map(l => `<option value="${l.id}" ${l.id === S.capL ? 'selected' : ''}>${E(l.name)}${l.assignee ? ' · ' + E(l.assignee) : ''}${l.assignee && l.assignee === mine ? ' (you)' : ''}</option>`).join('')}</select><button class="btn sm" id="lvMore" aria-label="Level options">⋯</button></div>
     <div id="capView" style="flex:1;position:relative">${plan ? '' : `<div class="empty">No plan for this level yet.<br><br><button class="btn pri" id="setPlan">Add plan (photo of evacuation diagram, PDF, image or grid)</button><br><br><span class="muted">You can still take photos now and place them later.</span></div>`}</div>
-    <div class="bar"><button class="round ${C.on ? 'on' : ''}" id="cmp" aria-label="Compass"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
-      <div class="compassread" id="compassRead">${S.manualDir != null ? 'manual' : C.on ? '…' : 'compass off'}</div>
+    <div class="bar"><button class="round ${C.want ? "on" : ""}" id="cmp" aria-label="Compass"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
+      <div class="compassread" id="compassRead">${S.manualDir != null ? 'manual' : C.want ? '…' : 'compass off'}</div>
       <button class="shoot" id="shoot"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Photo ${nextNum()}</button>
       <button class="round" id="calib" aria-label="Calibrate compass" title="Compass correction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>`;
   $('#selB').onchange = e => { S.capB = e.target.value; S.capL = null; S.cur = null; S.manualDir = null; render(); };
   $('#selL').onchange = e => { S.capL = e.target.value; S.cur = null; S.manualDir = null; render(); };
   if ($('#setPlan')) $('#setPlan').onclick = () => planWizard(level);
   $('#lvMore').onclick = () => quickLevelSheet(level);
-  $('#cmp').onclick = async () => { if (C.on) { stopCompass(); C.mag = null; } else { S.manualDir = null; await startCompass(); } render(); };
+  $('#cmp').onclick = async () => { if (C.want) { C.want = false; stopCompass(); C.mag = null; clearTimeout(C.idle); } else { S.manualDir = null; C.want = await startCompass(); compassIdle(); } render(); };
   $('#calib').onclick = () => calibrateSheet(level);
   $('#shoot').onclick = () => shoot();
   if (plan) {
@@ -241,7 +254,8 @@ async function renderCapture() {
     S.viewer.setImage(img, plan.w, plan.h);
     if (S.cur) S.viewer.redraw();
   }
-  if (C.wasOn) { C.wasOn = false; startCompass(); }
+  if (C.wasOn) C.wasOn = false;
+  if (C.want && plan && !document.hidden) startCompass();
 }
 function quickLevelSheet(level) {
   const s = sheet(`<h3>On site changes</h3>
