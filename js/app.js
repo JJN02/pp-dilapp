@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v20 (8 Dec 2026)';
+const APP_VERSION = 'v21 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -773,7 +773,7 @@ function planWizard(level) {
     </div>${srcs.length ? `<h3 style="margin-top:16px">PDFs already loaded</h3>${srcs.map(x => `<button class="btn block" style="margin-bottom:6px;text-align:left" data-src="${x.id}">${E(x.name)}</button>`).join('')}` : ''}</div>`;
     foot.innerHTML = '';
     $$('[data-k]', body).forEach(b => b.onclick = () => pickSource(b.dataset.k, plansHere));
-    $$('[data-src]', body).forEach(b => b.onclick = async () => openPdf(await DB.get('sources', b.dataset.src)));
+    $$('[data-src]', body).forEach(b => b.onclick = async () => { const src = await DB.get('sources', b.dataset.src); if (!src || !(await blobBytes(src.blob))) { toast('This phone can no longer read that saved PDF. Choose "PDF" and pick the file again.', 5000); return; } openPdf(src); });
   }
   async function pickSource(k, plansHere) {
     if (k === 'evac' || k === 'image') {
@@ -783,8 +783,8 @@ function planWizard(level) {
       stepCrop();
     } else if (k === 'pdf') {
       const f = await pickFile('application/pdf,.pdf'); if (!f) return;
-      const src = { id: DB.uid(), projectId: S.pid, name: f.name, blob: f };
-      busy('Saving PDF'); await save('sources', src); done();
+      busy('Saving PDF'); const src = { id: DB.uid(), projectId: S.pid, name: f.name, blob: new Blob([await f.arrayBuffer()], { type: 'application/pdf' }) };
+      await save('sources', src); done();
       openPdf(src);
     } else if (k === 'grid') gridSheet();
     else if (k === 'copy') {
@@ -1156,27 +1156,32 @@ async function importWording() {
 }
 
 /* ---------- job files (team sharing, backup) ---------- */
+// Read a stored blob; null if the phone can no longer find it (iOS "The object can not be found here.")
+async function blobBytes(b) { if (!b) return null; try { return new Uint8Array(b.arrayBuffer ? await b.arrayBuffer() : await new Response(b).arrayBuffer()); } catch (e) { return null; } }
 async function exportJob(kind) {
   const j = J(), P = j.project;
   busy('Packing file');
   try {
     const zip = new JSZip();
     const strip = (o, keys) => { const c = { ...o }; keys.forEach(k => delete c[k]); return c; };
+    const lost = { plans: 0, sources: 0, photos: 0 };
+    const add = async (path, b, kindLost) => { const u = await blobBytes(b); if (u) { zip.file(path, u); return true; } if (b && kindLost) lost[kindLost]++; return false; };
     const data = { app: 'pp-dilapp', version: 1, kind, exportedAt: now(), exportedBy: me(), device: DEVICE, project: P, buildings: [], levels: [], plans: [], sources: [], photos: [] };
     if (kind !== 'photos') {
       data.buildings = j.buildings; data.levels = j.levels;
-      for (const p of j.plans) { if (p.raster) zip.file(`plans/${p.id}.jpg`, p.raster); data.plans.push(strip(p, ['raster'])); }
-      for (const s of await DB.byProject('sources', S.pid)) { zip.file(`sources/${s.id}.pdf`, s.blob); data.sources.push(strip(s, ['blob'])); }
+      for (const p of j.plans) { busy('Packing plans'); await add(`plans/${p.id}.jpg`, p.raster, 'plans'); data.plans.push(strip(p, ['raster'])); }
+      for (const s of await DB.byProject('sources', S.pid)) { if (await add(`sources/${s.id}.pdf`, s.blob, 'sources')) data.sources.push(strip(s, ['blob'])); }
     } else {
       data.buildings = j.buildings; data.levels = j.levels; // so ids resolve even if the lead renamed things
       const mine = j.photos.filter(p => !me() || !p.inspector || p.inspector === me());
       const ids = new Set(mine.map(p => photoPlanId(p)).filter(Boolean));
-      for (const p of j.plans.filter(p => ids.has(p.id))) { if (p.raster) zip.file(`plans/${p.id}.jpg`, p.raster); data.plans.push(strip(p, ['raster'])); }
+      for (const p of j.plans.filter(p => ids.has(p.id))) { await add(`plans/${p.id}.jpg`, p.raster, 'plans'); data.plans.push(strip(p, ['raster'])); }
     }
     let photos = j.photos;
     if (kind === 'setup') photos = [];
     if (kind === 'photos') photos = j.photos.filter(p => !me() || !p.inspector || p.inspector === me());
-    for (const p of photos) { zip.file(`photos/${p.id}.jpg`, p.blob); if (p.thumb) zip.file(`thumbs/${p.id}.jpg`, p.thumb); data.photos.push(strip(p, ['blob', 'thumb', 'num'])); }
+    let k = 0;
+    for (const p of photos) { busy(`Packing photo ${++k} of ${photos.length}`); await add(`photos/${p.id}.jpg`, p.blob, 'photos'); await add(`thumbs/${p.id}.jpg`, p.thumb); data.photos.push(strip(p, ['blob', 'thumb', 'num'])); }
     zip.file('job.json', JSON.stringify(data));
     const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'STORE' }, m => busy(`Packing ${Math.round(m.percent)}%`));
     done();
@@ -1184,7 +1189,9 @@ async function exportJob(kind) {
     const name = fname(`${P.name} - ${label} ${todayISO()}.dilapp.zip`);
     let info = '';
     if (kind === 'photos') info = `<p>${photos.length} photos. Send to <b>${E(P.leadName || 'the job lead')}</b>${P.leadEmail ? ` <button class="btn sm" data-copy="${E(P.leadEmail)}">Copy ${E(P.leadEmail)}</button>` : ''}${P.folder ? `<br>or save into the job folder: <a href="${E(P.folder)}" target="_blank" rel="noopener">open folder</a>` : ''}</p>`;
-    if (kind === 'setup') info = `<p class="muted">Send this to each person on the team. They open the app, tap <b>Open job file</b> and choose it. Their levels are assigned in the file.</p>`;
+    const lostTxt = [lost.photos && `${lost.photos} photo${lost.photos > 1 ? 's' : ''}`, lost.plans && `${lost.plans} plan image${lost.plans > 1 ? 's' : ''}`, lost.sources && `${lost.sources} original plan PDF${lost.sources > 1 ? 's' : ''}`].filter(Boolean).join(', ');
+    if (lostTxt) info += `<p class="muted"><b>Note:</b> this phone could no longer read ${lostTxt}, so ${lost.photos + lost.plans + lost.sources > 1 ? 'they are' : 'it is'} not in the file. Everything else is.${lost.sources && !lost.photos && !lost.plans ? ' The plans themselves are fine; the original PDF is only needed to re-crop a plan.' : ''}</p>`;
+    if (kind === 'setup') info += `<p class="muted">Send this to each person on the team. They open the app, tap <b>Open job file</b> and choose it. Their levels are assigned in the file.</p>`;
     shareFile(blob, name, info);
   } catch (e) { done(); toast('Export failed: ' + e.message, 5000); }
 }

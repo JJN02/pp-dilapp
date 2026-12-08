@@ -20,7 +20,7 @@ const Maps = {
   // ----- SVG markers for the live viewer (screen space) -----
   drawMarkersSVG(svg, v, photos, opts = {}) {
     const z = Math.max(0.6, Math.min(1.4, Math.sqrt(v.s * Math.max(v.W, v.H) / 1500)));
-    const r = 11 * z, L = 34 * z;
+    const r = 11 * z, L = 22 * z;
     for (const p of photos) {
       if (p.u == null) continue;
       const sel = opts.selectedId === p.id;
@@ -60,7 +60,7 @@ const Maps = {
     const ctx = c.getContext('2d');
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
     if (img) { ctx.globalAlpha = opts.fade ?? 0.85; ctx.drawImage(img, 0, 0, W, H); ctx.globalAlpha = 1; }
-    const D = Math.max(W, H), r = D * 0.011, L = r * 3.2;
+    const D = Math.max(W, H), r = D * 0.011, L = r * 2;
     for (const p of photos) {
       if (p.u == null) continue;
       this._ctxMarker(ctx, p.u * W, p.v * H, p.dir, String(p.num), r, L);
@@ -253,7 +253,7 @@ const Maps = {
       F(60, 74, meta.rev || P.rev || 'A', 7, false, 20); F(84, 74, date, 7, false, 46); F(135, 74, meta.revDesc || 'ISSUED WITH CONDITION REPORT', 7, false, 150); F(292, 74, ini(P.author), 7, false, 22);
       F(183, 19.5, new Date().toLocaleString('en-AU'), 5.5);
       // photo marker annotations
-      const r = Math.max(6.5, Math.min(10, Math.sqrt(w * h) / 75)), Ln = r * 3.1;
+      const r = Math.max(6.5, Math.min(10, Math.sqrt(w * h) / 75)), Ln = r * 1.9;
       for (const p of photos) {
         if (p.u == null) continue;
         const cx = px + p.u * w, cy = py + (1 - p.v) * h;
