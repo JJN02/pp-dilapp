@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v25 (8 Dec 2026)';
+const APP_VERSION = 'v26 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -170,7 +170,7 @@ async function renderProjects() {
   main.querySelector('[data-a=imp]').onclick = importFile;
   $$('[data-open]', main).forEach(b => b.onclick = () => openProject(b.dataset.open));
 }
-async function openProject(id) { S.pid = id; LS.set('pp_project', id); await loadJob(id); S.capB = null; S.capL = null; S.cur = null; render(); }
+async function openProject(id) { S.pid = id; LS.set('pp_project', id); await loadJob(id); S.capB = null; S.capL = null; S.cur = null; render(); setTimeout(safetyChecks, 600); }
 async function newProject() {
   const s = sheet(`<h2>New job</h2>
     <label class="f">Job name</label><input type="text" id="np_name" placeholder="157-163 Leichhardt St neighbours">
@@ -1040,7 +1040,7 @@ function renderReport() {
       <div class="row" style="margin-top:12px"><button class="btn pri grow" id="mkDoc">Word report</button><button class="btn pri grow" id="mkPdf">Photo plans PDF</button></div></div>` : '<div class="empty">Add a building first.</div>'}
     <div class="card"><h3>Polish the wording with Claude</h3><p class="muted">Export the wording file for this building and give it (with the Word draft) to Claude in your Dilapp project. Claude returns the same file with polished, single-voice text. Import it here and regenerate the report.</p>
       <div class="row"><button class="btn grow" id="wx">Export wording file</button><button class="btn grow" id="wi">Import polished wording</button></div></div>
-    <div class="card"><h3>Files</h3><div class="row"><button class="btn grow" id="bk">Full backup of this job</button><button class="btn grow" id="imp2">Import file</button></div>
+    <div class="card"><h3>Files</h3><p class="muted">Last full backup: ${P.lastBackup ? new Date(P.lastBackup).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : 'never'}</p><div class="row"><button class="btn grow" id="bk">Full backup of this job</button><button class="btn grow" id="imp2">Import file</button></div>
       <button class="btn red sm" style="margin-top:10px" id="delJob">Delete this job from this phone</button></div></div>`;
   $$('[data-wx]', main).forEach(bt => bt.onclick = async () => {
     const i = $('[data-pf=weather]', main); i.value = weatherToggle(i.value, bt.dataset.wx); P.weather = i.value; await save('projects', P);
@@ -1075,6 +1075,7 @@ function renderReport() {
       render();
     };
     $('#mkDoc').onclick = async () => {
+      if (!(await exportCheck(b, 'Word report'))) return;
       // every box in the schedule of photographs should be filled: flag photos missing a rating, description or element
       const miss = j.photos.filter(p => p.buildingId === b.id && p.include !== false && (!p.condition || !String(p.description || '').trim() || !p.element)).sort((x, y) => x.num - y.num);
       if (miss.length && !(await ask(`${miss.length} photo${miss.length > 1 ? 's are' : ' is'} missing a condition rating, description or element (photo ${miss.slice(0, 12).map(p => p.num).join(', ')}${miss.length > 12 ? '…' : ''}). Those boxes will show "Not rated", "No description recorded." or "General". Make the report anyway?`, 'Make report'))) return;
@@ -1095,7 +1096,7 @@ function renderReport() {
   }
   $('#bk').onclick = () => exportJob('backup');
   $('#imp2').onclick = importFile;
-  $('#wx').onclick = () => b && exportWording(b);
+  $('#wx').onclick = async () => { if (b && await exportCheck(b, 'wording file')) exportWording(b); };
   $('#wi').onclick = importWording;
   $('#delJob').onclick = async () => {
     const n = J().photos.length;
@@ -1157,6 +1158,43 @@ async function importWording() {
   } catch (e) { toast('Import failed: ' + e.message, 5000); }
 }
 
+/* ---------- safety checks ---------- */
+async function readable(b) { if (!b) return false; try { await (b.slice ? b.slice(0, 16) : b).arrayBuffer(); return true; } catch (e) { return false; } }
+async function healthCheck(j, buildingId) {
+  const ph = j.photos.filter(p => !buildingId || p.buildingId === buildingId), bad = [];
+  for (const p of ph) if (!(await readable(p.blob))) bad.push(p);
+  const planIds = new Set(j.levels.filter(l => !buildingId || l.buildingId === buildingId).map(l => l.planId).filter(Boolean));
+  const badPlans = []; for (const pl of j.plans.filter(p => planIds.has(p.id))) if (!(await readable(pl.raster))) badPlans.push(pl);
+  return { count: ph.length, photos: bad.sort((x, y) => x.num - y.num), plans: badPlans };
+}
+const RESTORE_TIP = 'Send the latest Word draft or a Full backup to Claude in the Dilapp project to get them restored.';
+// before a Word report or wording file: warn about no photos, or images this device cannot read
+async function exportCheck(b, what) {
+  const h = await healthCheck(J(), b.id);
+  if (!h.count) return ask(`${b.name} has no photos on this device. Photos stay on the device that took them: to work on another device, make a Full backup on the phone and open it there. Make the ${what} anyway?`, 'Make it anyway');
+  if (h.photos.length || h.plans.length) return ask(`This device can no longer read ${[h.photos.length && `${h.photos.length} photo${h.photos.length > 1 ? 's' : ''} (${h.photos.slice(0, 12).map(p => p.num).join(', ')}${h.photos.length > 12 ? '…' : ''})`, h.plans.length && `${h.plans.length} plan${h.plans.length > 1 ? 's' : ''}`].filter(Boolean).join(' and ')}. ${RESTORE_TIP} Make the ${what} anyway?`, 'Make it anyway');
+  return true;
+}
+// when the app opens: flag unreadable photos or plans in the open job (once per job per session)
+const CHECKED = new Set();
+async function openCheck() {
+  const j = J(); if (!j || CHECKED.has(S.pid)) return; CHECKED.add(S.pid);
+  const h = await healthCheck(j);
+  if (h.photos.length || h.plans.length) await ask(`Check this job: this phone can no longer read ${[h.photos.length && `${h.photos.length} photo${h.photos.length > 1 ? 's' : ''} (${h.photos.slice(0, 12).map(p => p.num).join(', ')}${h.photos.length > 12 ? '…' : ''})`, h.plans.length && `${h.plans.length} plan${h.plans.length > 1 ? 's' : ''}`].filter(Boolean).join(' and ')}. They show as a blank or "?". ${RESTORE_TIP}`, 'OK');
+}
+// end of the site day: photos taken since the last Full backup
+async function backupNag() {
+  const j = J(); if (!j || document.hidden) return;
+  const P = j.project, since = P.lastBackup || '', fresh = j.photos.filter(p => String(p.takenAt || p.updatedAt || '') > since);
+  if (!fresh.length) return;
+  const newest = Math.max(...fresh.map(p => Date.parse(p.takenAt || p.updatedAt) || 0)), hr = new Date().getHours();
+  if (!(hr >= 15 || Date.now() - newest > 2 * 3600e3)) return;
+  const k = 'pp_bknag_' + S.pid; if (Date.now() - (+LS.get(k, 0)) < 2 * 3600e3) return; LS.set(k, String(Date.now()));
+  if (await ask(`${fresh.length} photo${fresh.length > 1 ? 's' : ''} taken since the last Full backup of this job. Make a backup now and save it to OneDrive or email it to yourself?`, 'Back up now')) exportJob('backup');
+}
+async function safetyChecks() { try { await openCheck(); await backupNag(); } catch (e) { console.error(e); } }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { try { backupNag(); } catch (e) {} }, 800); });
+
 /* ---------- job files (team sharing, backup) ---------- */
 // Read a stored blob; null if the phone can no longer find it (iOS "The object can not be found here.")
 async function blobBytes(b) { if (!b) return null; try { return new Uint8Array(b.arrayBuffer ? await b.arrayBuffer() : await new Response(b).arrayBuffer()); } catch (e) { return null; } }
@@ -1187,6 +1225,7 @@ async function exportJob(kind) {
     zip.file('job.json', JSON.stringify(data));
     const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'STORE' }, m => busy(`Packing ${Math.round(m.percent)}%`));
     done();
+    if (kind === 'backup') { P.lastBackup = now(); await save('projects', P); }
     const label = { setup: 'job setup', photos: `photos ${me() || 'me'}`, backup: 'backup' }[kind];
     const name = fname(`${P.name} - ${label} ${todayISO()}.dilapp.zip`);
     let info = '';
@@ -1262,7 +1301,7 @@ async function importFile() {
   }
   try { if (S.pid) await loadJob(S.pid); } catch (e) { console.error(e); }
   if (S.pid && !S.job) S.pid = null;
-  render();
+  render(); setTimeout(safetyChecks, 1200);
 })();
 window.PPApp = { S, loadJob, render, exportJob };
 }
