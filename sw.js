@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION on every release.
-const VERSION = 'dilapp-v24';
+const VERSION = 'dilapp-v25';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'logo.png', 'template.docx', 'tpl-parts.json', 'titleblock-a3.pdf',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
   'lib/jszip.min.js', 'lib/pdf-lib.min.js', 'lib/pdf.min.js', 'lib/pdf.worker.min.js',

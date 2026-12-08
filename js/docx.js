@@ -13,7 +13,7 @@ const Docx = (() => {
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
       const out = await new Promise(r => c.toBlob(r, 'image/jpeg', REPORT_Q)); c.width = c.height = 0;
       return new Uint8Array(await (out || blob).arrayBuffer());
-    } catch (e) { return new Uint8Array(await blob.arrayBuffer()); }
+    } catch (e) { try { return new Uint8Array(await blob.arrayBuffer()); } catch (e2) { return null; } }
   }
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   function run(text, o = {}) {
@@ -213,7 +213,8 @@ const Docx = (() => {
           let im = '';
           if (p.blob) {
             const [w, h] = fitBox(p.w || 4, p.h || 3, boxW, boxH);
-            im = para(pkg.image(await reportJpeg(p.blob), 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] });
+            const jb = await reportJpeg(p.blob);
+            im = jb ? para(pkg.image(jb, 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] }) : para(run('[Image not available on this device]', { size: 9, color: 'D62828' }), { align: 'center', keepNext: true, spacing: [600, 600] });
           }
           const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
           const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run((p.caption || p.description) ? `: ${p.caption || p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })

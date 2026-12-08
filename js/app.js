@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v24 (8 Dec 2026)';
+const APP_VERSION = 'v25 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1205,6 +1205,18 @@ async function importFile() {
     const zip = await JSZip.loadAsync(f);
     const jf = zip.file('job.json'); if (!jf) throw new Error('Not a Dilapp job file');
     const d = JSON.parse(await jf.async('string'));
+    if (d.kind === 'repair') {
+      let n = 0, i = 0;
+      for (const x of d.photos || []) {
+        busy(`Restoring photo ${++i} of ${d.photos.length}`);
+        const p = await DB.get('photos', x.id), a = zip.file(`photos/${x.id}.jpg`); if (!p || !a) continue;
+        const blob = new Blob([await a.async('uint8array')], { type: 'image/jpeg' });
+        const th = await downscale(blob, 360, 0.7); const im = await loadImg(blob);
+        p.blob = blob; p.thumb = th.blob; p.w = im.naturalWidth; p.h = im.naturalHeight; delete p.lostImage;
+        await DB.put('photos', p); n++;
+      }
+      done(); toast(`${n} photo image${n === 1 ? '' : 's'} restored`, 4000); await openProject(d.projectId || S.pid); return;
+    }
     const pid = d.project.id;
     const newer = async (store, rec) => { const ex = await DB.get(store, rec.id); return !ex || String(rec.updatedAt || '') >= String(ex.updatedAt || ''); };
     // a job setup or backup is the lead's master copy: its project, buildings, levels and plans replace this phone's copy
@@ -1245,6 +1257,9 @@ async function importFile() {
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded && !REC) { reloaded = true; location.reload(); } });
   }
   try { Staff.refreshList(); } catch (e) {}
+  if (!LS.get('pp_bytes_v25')) {
+    try { const m = await DB.migrateBlobs(); LS.set('pp_bytes_v25', '1'); if (m.lost) setTimeout(() => toast(`${m.lost} stored image${m.lost > 1 ? 's' : ''} could not be read by this phone. See the note in the Dilapp project about restoring them.`, 7000), 1500); } catch (e) { console.error(e); }
+  }
   try { if (S.pid) await loadJob(S.pid); } catch (e) { console.error(e); }
   if (S.pid && !S.job) S.pid = null;
   render();
