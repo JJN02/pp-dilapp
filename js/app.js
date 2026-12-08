@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v17 (8 Dec 2026)';
+const APP_VERSION = 'v18 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -188,12 +188,38 @@ async function newProject() {
     S.tab = 'plans'; LS.set('pp_tab', 'plans'); openProject(p.id);
   };
 }
+const Staff = {
+  data() { try { return JSON.parse(LS.get('pp_staff', '') || 'null'); } catch (e) { return null; } },
+  list() { const d = this.data(); return d && Array.isArray(d.staff) ? d.staff : []; },
+  find(name) { const n = String(name || '').trim().toLowerCase(); return n ? this.list().find(x => x.name.toLowerCase() === n) || null : null; },
+  initials(name) { const x = this.find(name); return x && x.initials ? x.initials : ''; },
+  // title for the report sign-off: the signature block's title where there is one, else the staff list title
+  title(name) { const x = this.find(name); return x ? (x.signTitle || x.title || '') : ''; },
+  signature(name) { const x = this.find(name); return x && x.signature ? x.signature : null; },
+  refreshList() {
+    let dl = document.getElementById('ppstaff'); if (!dl) { dl = document.createElement('datalist'); dl.id = 'ppstaff'; document.body.append(dl); }
+    dl.innerHTML = this.list().map(x => `<option value="${E(x.name)}">${E(x.title || '')}</option>`).join('');
+  },
+  async load() {
+    const f = await pickFile('.json,application/json,text/plain');
+    if (!f) return false;
+    try {
+      const d = JSON.parse(await f.text());
+      if (d.app !== 'pp-dilapp' || d.kind !== 'staff' || !Array.isArray(d.staff)) throw new Error('Not a PP staff file');
+      LS.set('pp_staff', JSON.stringify(d)); this.refreshList();
+      toast(`Staff list loaded: ${d.staff.length} people${d.version ? ' (' + d.version + ')' : ''}`, 3500); return true;
+    } catch (e) { toast('Could not load the staff file: ' + e.message, 5000); return false; }
+  }
+};
+window.Staff = Staff;
 function settingsSheet() {
   const s = sheet(`<h2>Settings (this phone)</h2><p class="muted">App version ${APP_VERSION}</p>
-    <label class="f">Your name</label><input type="text" id="st_me" value="${E(me())}" placeholder="e.g. Jarrod Novosel">
+    <label class="f">Your name</label><input type="text" id="st_me" list="ppstaff" value="${E(me())}" placeholder="e.g. Jarrod Novosel">
+    <label class="f">PP staff list</label><div class="row"><div class="grow muted">${Staff.list().length ? `${Staff.list().length} people${Staff.data().version ? ', ' + E(Staff.data().version) : ''}` : 'Not loaded. Load the PP staff file once on this phone.'}</div><button class="btn sm" data-a="stf">${Staff.list().length ? 'Replace' : 'Load file'}</button></div>
     <label class="f">Compass declination (degrees east). Brisbane is about 11.</label><input type="number" id="st_dec" value="${E(LS.get('pp_decl', '11'))}" step="0.1">
     <p class="muted">Voice notes are tidied on the phone (units, filler words, capitals). Send the wording file from the Report tab to Claude for a full professional polish, then import it back.</p>
     <div class="row" style="margin-top:12px"><button class="btn pri grow" data-a="ok">Save</button></div>`);
+  s.querySelector('[data-a=stf]').onclick = async () => { if (await Staff.load()) { s.close(); settingsSheet(); } };
   s.querySelector('[data-a=ok]').onclick = () => {
     LS.set('pp_me', $('#st_me', s).value.trim()); LS.set('pp_decl', $('#st_dec', s).value || '11');
     s.close(); render();
@@ -636,7 +662,7 @@ function renderPlans() {
 function teamSheet() {
   const P = J().project;
   const s = sheet(`<h2>Team</h2><label class="f">People on this job (one per line)</label><textarea id="tm">${E((P.team || []).join('\n'))}</textarea>
-    <label class="f">Job lead (receives photo files)</label><input type="text" id="ln" value="${E(P.leadName || '')}">
+    <label class="f">Job lead (receives photo files)</label><input type="text" id="ln" list="ppstaff" value="${E(P.leadName || '')}">
     <label class="f">Job lead email</label><input type="text" id="le" value="${E(P.leadEmail || '')}" inputmode="email" autocapitalize="off">
     <label class="f">Job folder link (SharePoint / OneDrive), optional</label><input type="text" id="lf" value="${E(P.folder || '')}" autocapitalize="off">
     <button class="btn pri block" style="margin-top:12px" data-a="ok">Save</button>`);
@@ -984,7 +1010,7 @@ function renderReport() {
   const j = J(), P = j.project;
   S.repB = S.repB && bById(S.repB) ? S.repB : (j.buildings[0] || {}).id;
   const b = bById(S.repB);
-  const f = (id, label, val, type = 'text', ph = '') => `<label class="f">${label}</label><input type="${type}" data-pf="${id}" value="${E(val || '')}" placeholder="${E(ph)}">`;
+  const f = (id, label, val, type = 'text', ph = '') => `<label class="f">${label}</label><input type="${type}" data-pf="${id}" ${['author', 'checked', 'approved'].includes(id) ? 'list="ppstaff" autocomplete="off"' : ''} value="${E(val || '')}" placeholder="${E(ph)}">`;
   const bt = (id, label, def) => `<label class="f">${label}</label><textarea data-bf="${id}" rows="5" placeholder="${E(def ? 'Leave blank to use the standard text' : '')}">${E(b[id] || '')}</textarea>`;
   main.innerHTML = `<div class="pad">
     <div class="card"><h3>Job details (all reports)</h3>
@@ -1006,7 +1032,11 @@ function renderReport() {
       <div class="row"><button class="btn grow" id="wx">Export wording file</button><button class="btn grow" id="wi">Import polished wording</button></div></div>
     <div class="card"><h3>Files</h3><div class="row"><button class="btn grow" id="bk">Full backup of this job</button><button class="btn grow" id="imp2">Import file</button></div>
       <button class="btn red sm" style="margin-top:10px" id="delJob">Delete this job from this phone</button></div></div>`;
-  $$('[data-pf]', main).forEach(i => i.onchange = async () => { P[i.dataset.pf] = i.value; await save('projects', P); if (i.dataset.pf === 'name') setHeader(P.name); });
+  $$('[data-pf]', main).forEach(i => i.onchange = async () => {
+    P[i.dataset.pf] = i.value;
+    if (i.dataset.pf === 'author') { const t = Staff.title(i.value); if (t) { P.authorTitle = t; const ti = $('[data-pf=authorTitle]', main); if (ti) ti.value = t; } }
+    await save('projects', P); if (i.dataset.pf === 'name') setHeader(P.name);
+  });
   if (b) {
     $('#rb').onchange = e => { S.repB = e.target.value; render(); };
     $$('[data-bf]', main).forEach(i => i.onchange = async () => { b[i.dataset.bf] = i.value; await save('buildings', b); });
@@ -1179,6 +1209,7 @@ async function importFile() {
     let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded && !REC) { reloaded = true; location.reload(); } });
   }
+  try { Staff.refreshList(); } catch (e) {}
   try { if (S.pid) await loadJob(S.pid); } catch (e) { console.error(e); }
   if (S.pid && !S.job) S.pid = null;
   render();

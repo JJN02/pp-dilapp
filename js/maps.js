@@ -168,7 +168,7 @@ const Maps = {
     const FX0 = 62, FX1 = 1155, FY0 = 142, FY1 = 805; // drawing frame inside the title block border
     const ctx = doc.context;
     const date = meta.date || new Date().toLocaleDateString('en-AU');
-    const ini = s => String(s || '').split(/\s+/).filter(Boolean).map(x => x[0].toUpperCase()).join('');
+    const ini = s => (window.Staff && Staff.initials(s)) || String(s || '').split(/\s+/).filter(Boolean).map(x => x[0].toUpperCase()).join('');
     let sheetNo = 0;
     for (const sh of sheets) {
       sheetNo++;

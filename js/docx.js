@@ -129,7 +129,12 @@ const Docx = (() => {
     }
     body += H(1, 'Conclusions') + paras(fill(building.conclusions || project.conclusions || Report.DEFAULTS.conclusions));
     body += B('');
-    body += B('Prepared by:', { keepNext: true }) + B(project.author || '', { bold: true, keepNext: true }) + B(project.authorTitle || '', { keepNext: true }) + B('Projex Partners Pty Ltd');
+    // sign-off: the author's signature from the PP staff file (loaded on the phone), name and title as on PP fee proposals
+    const sig = window.Staff && Staff.signature(project.author);
+    let sigXml = '';
+    if (sig && sig.png) { try { const bin = atob(sig.png.split(',').pop()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const wcm = sig.wcm || 3.6; sigXml = para(pkg.image(u, 'png', wcm, wcm * (sig.h || 558) / (sig.w || 792)), { keepNext: true, spacing: [60, 0] }); } catch (e) { console.warn('signature', e); } }
+    const aTitle = project.authorTitle || (window.Staff && Staff.title(project.author)) || '';
+    body += B('Prepared by:', { keepNext: true }) + sigXml + B(sig ? String(project.author || '').toUpperCase() : (project.author || ''), { bold: true, keepNext: true }) + B(aTitle, { keepNext: true }) + B('Projex Partners Pty Ltd');
 
     // ---------- appendices ----------
     const appx = [];
@@ -235,7 +240,7 @@ const Docx = (() => {
       PROJECT_NO: building.reportNo || project.projectNo || '',
       REV_DATE: (project.reportDate ? new Date(project.reportDate) : today).toLocaleDateString('en-AU'),
       REV_DETAILS: project.revDetails || (building.rev || project.rev || 'A') === 'A' ? (project.revDetails || 'Issued for information') : project.revDetails,
-      AUTHOR: initials(project.author), CHECKED: initials(project.checked), APPROVED: initials(project.approved)
+      AUTHOR: ini(project.author), CHECKED: ini(project.checked), APPROVED: ini(project.approved)
     };
     V.REV = (building.rev || project.rev || 'A');
     const rep = s => s.replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => k in V ? esc(V[k]) : m);
@@ -255,10 +260,12 @@ const Docx = (() => {
     let ct = await zip.file('[Content_Types].xml').async('string');
     if (!/Extension="jpeg"/i.test(ct)) ct = ct.replace('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">', '$&<Default Extension="jpeg" ContentType="image/jpeg"/>');
     ct = ct.replace('</Types>', pkg.ct.join('') + '</Types>');
+    if (!/Extension="png"/i.test(ct)) ct = ct.replace('</Types>', '<Default Extension="png" ContentType="image/png"/></Types>');
     zip.file('[Content_Types].xml', ct);
     progress('Compressing');
     return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE', compressionOptions: { level: 3 } });
   }
+  function ini(n) { return (window.Staff && Staff.initials(n)) || initials(n); }
   function initials(n) { return String(n || '').split(/\s+/).filter(Boolean).map(s => s[0].toUpperCase()).join(''); }
   return { build };
 })();
