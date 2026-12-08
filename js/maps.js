@@ -126,6 +126,32 @@ const Maps = {
   // one scale for the whole set: the largest standard scale every scaled plan fits at
   commonScale(plans) { const f = plans.map(p => this.fitScale(p)).filter(Boolean); return f.length ? Math.max(...f) : null; },
 
+  // print scale for each sheet from the building's set scale and any per-plan override
+  applyScales(b, sheets) {
+    const common = this.commonScale(sheets.map(x => x.plan).filter(p => this.mPerPx(p)));
+    const N = b.pdfScale === 'fit' ? null : (b.pdfScale && b.pdfScale !== 'auto' ? +b.pdfScale : common);
+    sheets.forEach(x => { x.scaleN = this.mPerPx(x.plan) ? (x.plan.pdfScale || N || null) : null; });
+    return sheets;
+  },
+  // render each page of a PDF to a JPEG (for the A3 sheets in the Word report). 250 dpi keeps an A3 page
+  // (about 4100 x 2900 px) under the iPhone canvas limit.
+  async pdfToJpegs(bytes, dpi = 250, progress) {
+    const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(bytes) }).promise;
+    const out = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      progress && progress(`Rendering A3 plan ${i} of ${pdf.numPages}`);
+      const page = await pdf.getPage(i), vp = page.getViewport({ scale: dpi / 72 });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      const blob = await canvasBlob(c, 'image/jpeg', 0.9);
+      out.push({ bytes: new Uint8Array(await blob.arrayBuffer()), w: c.width, h: c.height });
+      c.width = c.height = 0; page.cleanup();
+    }
+    await pdf.destroy();
+    return out;
+  },
+
   // ----- editable PDF (A3 landscape) on the Projex Partners A3 title block, one sheet per level -----
   async buildPdf(job, sheets, meta = {}) {
     // sheets: [{building, level, plan, photos, scaleN?}] (scaleN: print at 1:scaleN; none = fit to the sheet)

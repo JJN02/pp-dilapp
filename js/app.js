@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v16 (8 Dec 2026)';
+const APP_VERSION = 'v17 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -56,7 +56,7 @@ function pdfScales(b, sheets) {
     s.querySelector('[data-a=no]').onclick = () => { s.remove(); res(false); };
     s.querySelector('[data-a=ok]').onclick = () => {
       const N = setN();
-      sheets.forEach(x => { x.scaleN = Maps.mPerPx(x.plan) ? (x.plan.pdfScale || N || null) : null; });
+      Maps.applyScales(b, sheets);
       s.remove(); res(true);
     };
   });
@@ -1027,6 +1027,9 @@ function renderReport() {
       render();
     };
     $('#mkDoc').onclick = async () => {
+      // every box in the schedule of photographs should be filled: flag photos missing a rating, description or element
+      const miss = j.photos.filter(p => p.buildingId === b.id && p.include !== false && (!p.condition || !String(p.description || '').trim() || !p.element)).sort((x, y) => x.num - y.num);
+      if (miss.length && !(await ask(`${miss.length} photo${miss.length > 1 ? 's are' : ' is'} missing a condition rating, description or element (photo ${miss.slice(0, 12).map(p => p.num).join(', ')}${miss.length > 12 ? '…' : ''}). Those boxes will show "Not rated", "No description recorded." or "General". Make the report anyway?`, 'Make report'))) return;
       await freezeLocked();
       busy('Building Word report');
       try { const blob = await Docx.build(j, b, { progress: busy, perRow: +P.perRow || 2 }); done(); shareFile(blob, fname(`${P.projectNo ? P.projectNo + ' ' : ''}${b.name} - ${P.reportType || 'Building Condition Report'} Rev ${P.rev || 'A'}.docx`)); }

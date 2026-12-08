@@ -42,13 +42,25 @@ const Docx = (() => {
       const hdr = o.header && i === 0;
       x += `<w:tr><w:trPr><w:cantSplit/>${hdr ? '<w:tblHeader/>' : ''}</w:trPr>${r.map((c, j) => hdr
         ? cell(para(run(c), { style: 'TableTitle0' }), widths[j], { fill: '005DAA' })
+        : (c && typeof c === 'object') ? cell(c.xml || para(run(c.text, { size: 9, bold: c.bold, color: c.color }), { spacing: [20, 20], align: c.align || 'left' }), widths[j], { vAlign: o.vAlign, fill: c.fill })
         : cell(typeof c === 'string' && c.startsWith('<w:') ? c : para(run(c, { size: 9 }), { spacing: [20, 20], align: 'left' }), widths[j], { vAlign: o.vAlign })).join('')}</w:tr>`;
     });
     return x + '</w:tbl>';
   }
 
   class Pkg {
-    constructor(zip) { this.zip = zip; this.n = 0; this.rels = []; }
+    constructor(zip) { this.zip = zip; this.n = 0; this.rels = []; this.ct = []; }
+    blankHF() {
+      if (this.hf) return this.hf;
+      const ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+      this.zip.file('word/header_pp_a3.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr ${ns}><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p></w:hdr>`);
+      this.zip.file('word/footer_pp_a3.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr ${ns}><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p></w:ftr>`);
+      this.rels.push('<Relationship Id="rIdPPA3H" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header_pp_a3.xml"/>');
+      this.rels.push('<Relationship Id="rIdPPA3F" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer_pp_a3.xml"/>');
+      this.ct.push('<Override PartName="/word/header_pp_a3.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>');
+      this.ct.push('<Override PartName="/word/footer_pp_a3.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>');
+      return (this.hf = ['rIdPPA3H', 'rIdPPA3F']);
+    }
     image(bytes, ext, wcm, hcm) {
       this.n++;
       const name = `pp_img${this.n}.${ext}`, rid = `rIdPP${this.n}`;
@@ -58,8 +70,20 @@ const Docx = (() => {
       return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
     }
   }
+  // traffic-light rating for the schedule: Good green, Minor yellow, Moderate amber, Significant red
+  const RATINGS = [
+    { key: 'good', label: 'Good', fill: 'C6E8C2', ink: '1B5E20', action: 'No action required' },
+    { key: 'minor', label: 'Minor', fill: 'FFF2A8', ink: '6D5A00', action: 'Monitor' },
+    { key: 'moderate', label: 'Moderate', fill: 'FFC98A', ink: '7A3E00', action: 'Action required' },
+    { key: 'significant', label: 'Significant', fill: 'F4A6A6', ink: '8B0000', action: 'Action required' }];
+  function rating(c) { const k = String(c || '').trim().split(/\s+/)[0].toLowerCase(); return RATINGS.find(r => r.key === k) || null; }
   function fitBox(w, h, bw, bh) { const k = Math.min(bw / w, bh / h); return [w * k, h * k]; }
 
+  // A3 landscape, no margins, blank header and footer (the sheet carries its own title block and border)
+  function a3Sect(pkg) {
+    const [h, f] = pkg.blankHF();
+    return `<w:sectPr><w:headerReference w:type="default" r:id="${h}"/><w:footerReference w:type="default" r:id="${f}"/><w:headerReference w:type="first" r:id="${h}"/><w:footerReference w:type="first" r:id="${f}"/><w:type w:val="nextPage"/><w:pgSz w:w="23811" w:h="16838" w:orient="landscape" w:code="8"/><w:pgMar w:top="0" w:right="0" w:bottom="0" w:left="0" w:header="0" w:footer="0" w:gutter="0"/><w:cols w:space="720"/><w:docGrid w:linePitch="286"/></w:sectPr>`;
+  }
   async function build(job, building, opts = {}) {
     const { project } = job;
     const progress = opts.progress || (() => {});
@@ -93,12 +117,15 @@ const Docx = (() => {
     if (photosAll.length) {
       body += H(2, 'Schedule of photographs');
       body += B(`Table ${'1'}: Photographic record key. Photo locations and directions are shown on the photo location plans in Appendix A, and the photographs are in Appendix B.`, { keepNext: true });
-      const rows = [['Photo', 'Location', 'Element', 'Observation', 'Condition']];
+      const rows = [['Photo', 'Location', 'Element', 'Observation', 'Condition', 'Action']];
       for (const p of photosAll) {
-        const lv = levels.find(l => l.id === p.levelId);
-        rows.push([String(p.num), lv ? lv.name : '', p.element || '', p.description || '', p.condition || '']);
+        const lv = levels.find(l => l.id === p.levelId), r = rating(p.condition);
+        rows.push([{ text: String(p.num), align: 'center' }, lv ? lv.name : '', p.element || 'General', p.description || 'No description recorded.',
+          { text: r ? r.label : 'Not rated', fill: r ? r.fill : 'F2F2F2', bold: !!r, color: r ? r.ink : '6D7278', align: 'center' },
+          { text: r ? r.action : 'To be rated', align: 'left', color: r ? undefined : '6D7278' }]);
       }
-      body += table([800, 1700, 1500, 4900, 1300], rows, { header: true });
+      body += table([780, 1450, 1250, 3975, 1250, 1500], rows, { header: true });
+      body += B('Condition ratings: Good, no action required. Minor, monitor at the next inspection. Moderate and Significant, action required (repair or further investigation).', { italic: true, size: 8 });
     }
     body += H(1, 'Conclusions') + paras(fill(building.conclusions || project.conclusions || Report.DEFAULTS.conclusions));
     body += B('');
@@ -106,8 +133,28 @@ const Docx = (() => {
 
     // ---------- appendices ----------
     const appx = [];
-    let figs = '';
+    let figs = '', a3 = null;
     let fi = 0;
+    // Appendix A: the A3 title-blocked photo location plan sheets (same as the PDF set), each on its own A3 landscape page
+    const sheets = [];
+    for (const l of levels) for (const sh of Maps.levelSheets(job, l, photosAll.filter(p => p.levelId === l.id))) sheets.push({ building, ...sh });
+    if (sheets.length) {
+      try {
+        progress('Drawing A3 photo plans');
+        Maps.applyScales(building, sheets);
+        const bytes = await Maps.buildPdf(job, sheets, { title: building.name, date: (project.reportDate ? new Date(project.reportDate) : new Date()).toLocaleDateString('en-AU') });
+        a3 = await Maps.pdfToJpegs(bytes, 250, progress);
+      } catch (e) { console.warn('A3 sheets failed, using figures', e); a3 = null; }
+    }
+    if (a3 && a3.length) {
+      // the appendix sub-heading already ends its own section, so the sheets follow as an A3 landscape section with no margins, header or footer,
+      // so each sheet prints at 100% like the PDF (the drawing scale stays true)
+      a3.forEach((im, i) => {
+        const last = i === a3.length - 1;
+        const pic = pkg.image(im.bytes, 'jpeg', 41.9, 41.9 * im.h / im.w);
+        figs += `<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/>${i ? '<w:pageBreakBefore/>' : ''}${last ? a3Sect(pkg) : ''}</w:pPr>${pic}</w:p>`;
+      });
+    } else {
     for (const l of levels) {
       for (const sh of Maps.levelSheets(job, l, photosAll.filter(p => p.levelId === l.id))) {
       const { plan, photos: lp } = sh, lname = sh.level.name;
@@ -122,6 +169,7 @@ const Docx = (() => {
     }
     if (!fi) figs = B('No photo location plans recorded.');
     else figs += B('Each numbered marker shows where a photograph was taken and the arrow shows the direction of view. An editable PDF of these plans is issued with this report.', { italic: true, size: 8 });
+    }
     appx.push({ title: 'Photo Location Plans', content: figs });
 
     let rec = '';
@@ -132,7 +180,7 @@ const Docx = (() => {
     for (const l of levels) {
       const lp = photosAll.filter(p => p.levelId === l.id);
       if (!lp.length) continue;
-      rec += para(run(`${building.name} - ${l.name}`, { bold: true, color: '005DAA', size: 11 }), { keepNext: true, pageBreakBefore: !first, spacing: [0, 120] });
+      rec += para(run(`${building.name} - ${l.name}`, { bold: true, color: '005DAA', size: 11 }), { keepNext: true, pageBreakBefore: !first, spacing: [0, 200] });
       first = false;
       const rows = [];
       for (let i = 0; i < lp.length; i += perRow) {
@@ -144,11 +192,11 @@ const Docx = (() => {
           let im = '';
           if (p.blob) {
             const [w, h] = fitBox(p.w || 4, p.h || 3, boxW, boxH);
-            im = para(pkg.image(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [60, 40] });
+            im = para(pkg.image(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] });
           }
           const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
-          const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run(p.description ? `  ${p.description}` : '', { size: 9 }), { spacing: [0, 0], align: 'left' })
-            + para(run(meta, { size: 7.5, color: '6D7278' }), { spacing: [0, 160], align: 'left' });
+          const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run(p.description ? `: ${p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })
+            + para(run(meta, { size: 7.5, color: '6D7278' }), { spacing: [0, 240], align: 'center' });
           row.push(im + cap);
         }
         rows.push(row);
@@ -163,6 +211,7 @@ const Docx = (() => {
       const hd = parts.appxHeading.replace(/<w:bookmark(Start|End)[^>]*\/>/g, '').replace(/>Appendix A</, `>Appendix ${letters[i]}<`);
       let sub = parts.appxSub.replace(/<w:bookmark(Start|End)[^>]*\/>/g, '').replace(/<w:r(?: [^>]*)?>(?:(?!<\/w:r>).)*<\/w:r>/gs, '');
       sub = sub.replace(/<\/w:p>$/, `${run(a.title)}</w:p>`);
+      if (a3 && a3.length) sub = sub.replace(/(<w:sectPr[^>]*>)/, '$1<w:headerReference w:type="default" r:id="rId21"/>'); // not the blank A3 header
       return hd + sub + a.content;
     }).join('');
     const appxList = appx.map((a, i) => para(run(`Appendix ${letters[i]}\t${a.title}`), { style: 'BodyText' })).join('');
@@ -171,6 +220,10 @@ const Docx = (() => {
     const MARK = n => new RegExp(`<w:p>(?:(?!<w:p>).)*?\\{\\{${n}\\}\\}(?:(?!<w:p>).)*?</w:p>`, 's');
     let doc = await zip.file('word/document.xml').async('string');
     doc = doc.replace(MARK('BODY'), () => body).replace(MARK('APPENDICES'), () => appxXml).replace(MARK('APPX_LIST'), () => appxList);
+    if (a3 && a3.length) { // the A3 section has blank headers: the last section names the appendix header and footer again so it does not inherit them
+      const k = doc.lastIndexOf('<w:sectPr'), e = doc.indexOf('>', k) + 1;
+      doc = doc.slice(0, e) + '<w:headerReference w:type="default" r:id="rId21"/><w:footerReference w:type="default" r:id="rId22"/>' + doc.slice(e);
+    }
     const today = new Date();
     const V = {
       REPORT_DESC: project.reportType || 'Building Condition Report',
@@ -201,6 +254,7 @@ const Docx = (() => {
     zip.file('word/_rels/document.xml.rels', rels);
     let ct = await zip.file('[Content_Types].xml').async('string');
     if (!/Extension="jpeg"/i.test(ct)) ct = ct.replace('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">', '$&<Default Extension="jpeg" ContentType="image/jpeg"/>');
+    ct = ct.replace('</Types>', pkg.ct.join('') + '</Types>');
     zip.file('[Content_Types].xml', ct);
     progress('Compressing');
     return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE', compressionOptions: { level: 3 } });
