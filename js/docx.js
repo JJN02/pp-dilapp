@@ -1,6 +1,20 @@
 /* Word report built on the Projex Partners template (template.docx) with JSZip. */
 const Docx = (() => {
   const EMU = 360000; // per cm
+  // Photos go into the report at up to 1200 px (sharp at print size, about a third of the file size); originals stay on the phone.
+  const REPORT_PX = 1200, REPORT_Q = 0.8;
+  async function reportJpeg(blob) {
+    try {
+      const url = URL.createObjectURL(blob);
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const k = Math.min(1, REPORT_PX / Math.max(img.naturalWidth, img.naturalHeight));
+      if (k >= 1 && blob.size < 400000) { URL.revokeObjectURL(url); return new Uint8Array(await blob.arrayBuffer()); }
+      const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+      const out = await new Promise(r => c.toBlob(r, 'image/jpeg', REPORT_Q)); c.width = c.height = 0;
+      return new Uint8Array(await (out || blob).arrayBuffer());
+    } catch (e) { return new Uint8Array(await blob.arrayBuffer()); }
+  }
   const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   function run(text, o = {}) {
     let rpr = '';
@@ -199,7 +213,7 @@ const Docx = (() => {
           let im = '';
           if (p.blob) {
             const [w, h] = fitBox(p.w || 4, p.h || 3, boxW, boxH);
-            im = para(pkg.image(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] });
+            im = para(pkg.image(await reportJpeg(p.blob), 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] });
           }
           const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
           const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run((p.caption || p.description) ? `: ${p.caption || p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })
