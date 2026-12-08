@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v19 (8 Dec 2026)';
+const APP_VERSION = 'v20 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -683,8 +683,8 @@ function buildingSheet(b) {
   const s = sheet(`<h2>${isNew ? 'Add building' : 'Edit building'}</h2>
     <label class="f">Name (as it should appear in the report)</label><input type="text" id="bn" value="${E(b.name)}" placeholder="11 Storey Apartment Building">
     <label class="f">Address</label><input type="text" id="ba" value="${E(b.address || '')}" placeholder="165 Leichhardt Street, Spring Hill">
-    <div class="row"><div class="grow"><label class="f">Storeys</label><input type="text" id="bs" value="${E(b.storeys || '')}"></div><div class="grow"><label class="f">Approx. age</label><input type="text" id="bg" value="${E(b.age || '')}"></div></div>
-    <label class="f">Construction</label><input type="text" id="bc" value="${E(b.construction || '')}" placeholder="Reinforced concrete frame, masonry infill">
+    <div class="row"><div class="grow"><label class="f">Storeys</label><input type="text" id="bs" value="${E(b.storeys || '')}"></div><div class="grow"><label class="f">Approx. age</label><input type="text" id="bg" list="ppages" autocomplete="off" value="${E(b.age || '')}" placeholder="Pick or type"><datalist id="ppages">${Report.AGES.map(x => `<option value="${E(x)}">`).join('')}</datalist></div></div>
+    <label class="f">Construction</label><input type="text" id="bc" list="ppconst" autocomplete="off" value="${E(b.construction || '')}" placeholder="Pick from the list or type your own"><datalist id="ppconst">${Report.CONSTRUCTION.map(x => `<option value="${E(x)}">`).join('')}</datalist>
     <label class="f">Report no. / client ref. for this building (optional)</label><input type="text" id="br" value="${E(b.reportNo || '')}">
     <div class="row" style="margin-top:12px">${!isNew ? '<button class="btn red" data-a="del">Delete</button>' : ''}<button class="btn pri grow" data-a="ok">Save</button></div>`);
   s.querySelector('[data-a=ok]').onclick = async () => {
@@ -1027,7 +1027,8 @@ function renderReport() {
       <div class="row"><div class="grow">${f('author', 'Prepared by (report voice)', P.author)}</div><div class="grow">${f('authorTitle', 'Title', P.authorTitle, 'text', 'Senior Structural Engineer')}</div></div>
       ${f('authorQuals', 'Qualifications and registration (under the signature)', P.authorQuals, 'text', 'e.g. BEng (Hons) | CPEng | RPEQ 12345')}
       <div class="row"><div class="grow">${f('checked', 'Checked', P.checked)}</div><div class="grow">${f('approved', 'Approved', P.approved)}</div><div style="width:80px">${f('rev', 'Rev', P.rev || 'A')}</div></div>
-      ${f('weather', 'Weather on the day', P.weather, 'text', 'Fine, dry')}
+      ${f('weather', 'Weather on the day (tap to add, or type)', P.weather, 'text', 'e.g. Overcast and windy')}
+      <div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap" id="wx_chips">${Report.WEATHER.map(w => `<button class="btn sm${weatherHas(P.weather, w) ? ' pri' : ''}" data-wx="${w}">${w}</button>`).join('')}</div>
       <label class="f">Photos per row in the report</label><select data-pf="perRow"><option value="2" ${+P.perRow !== 1 ? 'selected' : ''}>2 (compact)</option><option value="1" ${+P.perRow === 1 ? 'selected' : ''}>1 (large)</option></select>
     </div>
     ${b ? `<div class="card"><div class="row"><h3 class="grow">Report for</h3><select id="rb" style="width:60%">${j.buildings.map(x => `<option value="${x.id}" ${x.id === b.id ? 'selected' : ''}>${E(x.name)}</option>`).join('')}</select></div>
@@ -1040,6 +1041,10 @@ function renderReport() {
       <div class="row"><button class="btn grow" id="wx">Export wording file</button><button class="btn grow" id="wi">Import polished wording</button></div></div>
     <div class="card"><h3>Files</h3><div class="row"><button class="btn grow" id="bk">Full backup of this job</button><button class="btn grow" id="imp2">Import file</button></div>
       <button class="btn red sm" style="margin-top:10px" id="delJob">Delete this job from this phone</button></div></div>`;
+  $$('[data-wx]', main).forEach(bt => bt.onclick = async () => {
+    const i = $('[data-pf=weather]', main); i.value = weatherToggle(i.value, bt.dataset.wx); P.weather = i.value; await save('projects', P);
+    $$('[data-wx]', main).forEach(x => x.classList.toggle('pri', weatherHas(i.value, x.dataset.wx)));
+  });
   $$('[data-pf]', main).forEach(i => i.onchange = async () => {
     P[i.dataset.pf] = i.value;
     if (i.dataset.pf === 'author') {
@@ -1102,6 +1107,14 @@ function renderReport() {
 }
 
 
+/* weather words <-> "Overcast and windy" */
+function weatherParts(v) { return String(v || '').split(/\s*,\s*|\s+and\s+/i).map(x => x.trim()).filter(Boolean); }
+function weatherHas(v, w) { return weatherParts(v).some(x => x.toLowerCase() === w.toLowerCase()); }
+function weatherToggle(v, w) {
+  let ps = weatherParts(v); ps = weatherHas(v, w) ? ps.filter(x => x.toLowerCase() !== w.toLowerCase()) : [...ps, w];
+  ps = ps.map((x, i) => i ? (Report.WEATHER.some(k => k.toLowerCase() === x.toLowerCase()) ? x.toLowerCase() : x) : Report.cap(x));
+  return ps.length < 2 ? ps.join('') : ps.slice(0, -1).join(', ') + ' and ' + ps[ps.length - 1];
+}
 /* ---------- wording round trip (polish outside the app, then re-import) ---------- */
 function exportWording(b) {
   const j = J(), P = j.project;
@@ -1109,7 +1122,8 @@ function exportWording(b) {
   const data = {
     app: 'pp-dilapp-wording', version: 1, projectId: P.id, buildingId: b.id, building: b.name, address: b.address || P.address || '', client: P.client || '', site: P.site || '',
     inspectionDate: P.inspectionDate || '', reportType: P.reportType || '', exportedAt: now(),
-    instructions: 'Polish every "description" and the section texts into concise, factual, third-person Australian engineering language in one consistent voice. Keep facts, photo numbers and ids unchanged. Return this same JSON structure.',
+    instructions: 'Polish every "description" and the section texts into concise, factual, third-person Australian engineering language in one consistent voice. Keep facts, photo numbers and ids unchanged. Building description: write it from building_facts and what the photos in the Word draft show (form, storeys, wall, roof and floor construction, finishes, setting), not generic text, and do not repeat the address. Observations: open with a short summary of the overall findings, then one paragraph per area summarising the defects with photo numbers in brackets. Conclusions: specific to what was found (main defect types, typical crack widths, any moderate or significant items and the photos that show them), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
+    building_facts: { storeys: b.storeys || '', age: b.age || '', construction: b.construction || '', weather: P.weather || '' },
     sections: {
       intro: Report.fill(b.intro || P.intro || Report.DEFAULTS.intro, T), description: b.description || Report.fill(Report.DEFAULTS.description, T),
       observations: b.observations || Report.autoObservations(b, levelsOf(b.id), j.photos.filter(p => p.buildingId === b.id && p.include !== false).sort((x, y) => x.num - y.num)),

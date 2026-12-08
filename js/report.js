@@ -15,17 +15,43 @@ Crack widths noted are approximate and were estimated visually or with a crack w
     limitations: `Projex Partners has exercised due skill, care and attention in preparing this report and considers the extent of the inspection to be reasonable having regard to its defined purpose. The inspection does not cover defects in areas that were inaccessible or concealed by finishes, furniture, stored goods or vegetation, or defects that were not reasonably discoverable by visual inspection.
 
 This report has been prepared solely for the use of {client}. Projex Partners does not accept any legal liability or responsibility for the use of this report for any purpose other than that for which it was commissioned. Any third party wishing to rely on material within this report should first contact Projex Partners for advice that takes into account that party's particular circumstances.`,
-    description: `{building} is located{at_address}, adjacent to {site}. The building was observed to be of generally reinforced concrete construction. Details of the construction and age of the building have been inferred from visual observation and available drawing information only.`,
+    description: `{Building} is located{at_address}{adjacent}.{construction_sentence} Details of the construction and age of the building have been inferred from visual observation and available drawing information only.`,
     conclusions: `The areas of {building} included in this inspection generally exhibited defects that would be classed as minor and that are consistent with a building of its age and type of construction. The defects identified during the inspection are recorded in the photographic record in Appendix B. No significant structural defects were observed in the areas inspected on the day of the inspection.
 
 This report is a record of the condition of the building at a point in time and provides a reference for future comparison in qualitative terms. Monitoring of the defects recorded, in particular existing cracking adjacent to the construction site, is recommended for the duration of the adjacent works.`
   },
   ELEMENTS: ['Wall', 'Floor / slab', 'Ceiling / soffit', 'Column', 'Beam', 'Facade', 'Window / glazing', 'Roof', 'Stair', 'Balustrade', 'Paving / footpath', 'Kerb / road', 'Retaining wall', 'Fence / boundary', 'Services', 'General view'],
   CONDITIONS: ['Good', 'Minor defect', 'Moderate defect', 'Significant defect'],
+  CONSTRUCTION: ['Domestic timber frame with lightweight cladding', 'Brick veneer (timber frame)', 'Double brick', 'Concrete block masonry', 'Reinforced concrete frame with masonry infill', 'Reinforced concrete frame with precast panels', 'Reinforced concrete frame with lightweight cladding', 'Steel portal frame', 'Timber frame on suspended timber floor', 'Concrete slab on ground with timber frame'],
+  AGES: ['Pre-1950', '1950s to 1970s', '1980s to 1990s', '2000s', '2010s', 'Less than 10 years', 'Less than 5 years', 'New (under construction)'],
+  WEATHER: ['Fine', 'Sunny', 'Overcast', 'Showers', 'Rain', 'Windy', 'Humid', 'Hot'],
+  // "2 Storey Residential House" reads as "the 2 Storey Residential House"; street-address names and names already starting with "The" are left alone.
+  theName(n) {
+    n = String(n || '').trim(); if (!n) return 'the building';
+    if (/^the\s/i.test(n) || /\b(st|street|rd|road|ave|avenue|tce|terrace|dr|drive|ct|court|pde|parade|lane|ln|pl|place|cres|crescent|hwy|highway|bvd|blvd|boulevard|way|close|cl|esp|esplanade)\.?$/i.test(n)) return n;
+    return 'the ' + n;
+  },
+  cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; },
+  // Only a dilapidation report sits next to a separate development site; a building condition report of the site itself has no "adjacent to".
+  adjacentTo(project, building) {
+    const norm = x => String(x || '').toLowerCase().replace(/\bstreet\b/g, 'st').replace(/\broad\b/g, 'rd').replace(/[^a-z0-9]/g, '');
+    const site = project.site || project.name || '', addr = building.address || project.address || '';
+    if (!site || /^building condition/i.test(project.reportType || 'Building Condition Report')) return '';
+    const a = norm(addr), t = norm(site);
+    if (t && a && (t === a || a.startsWith(t) || t.startsWith(a))) return '';
+    return site;
+  },
+  constructionSentence(c) {
+    c = String(c || '').trim().replace(/\.$/, ''); if (!c) return '';
+    if (!/^[A-Z]{2}/.test(c)) c = c.charAt(0).toLowerCase() + c.slice(1);
+    return ` The building construction was observed to be ${c}.`;
+  },
   tokens(project, building, levels, photos) {
     const addr = building.address || project.address || '';
     return {
-      client: project.client || 'the client', building: building.name || 'the building', address: addr, at_address: addr ? ` at ${addr}` : '',
+      client: project.client || 'the client', building: this.theName(building.name), Building: this.cap(this.theName(building.name)), address: addr, at_address: addr ? ` at ${addr}` : '',
+      adjacent: this.adjacentTo(project, building) ? `, adjacent to ${this.adjacentTo(project, building)}` : '',
+      construction: building.construction || '', construction_sentence: this.constructionSentence(building.construction),
       site: project.site || project.name || 'the development site', date: fmtDate(project.inspectionDate) || 'the date of inspection',
       company: 'Projex Partners Pty Ltd', levels: levels.map(l => l.name).join(', '), photos: String(photos.length)
     };
@@ -35,7 +61,7 @@ This report is a record of the condition of the building at a point in time and 
     if (!photos.length) return 'No observations recorded.';
     const out = [];
     const lv = levels.filter(l => photos.some(p => p.levelId === l.id));
-    out.push(`A total of ${photos.length} photographs were recorded across ${lv.length} area${lv.length === 1 ? '' : 's'} of ${building.name} (${lv.map(l => l.name).join(', ')}). The observations for each area are summarised below and the individual defects are described in the schedule of photographs.`);
+    out.push(`A total of ${photos.length} photographs were recorded across ${lv.length} area${lv.length === 1 ? '' : 's'} of ${this.theName(building.name)} (${lv.map(l => l.name).join(', ')}). The observations for each area are summarised below and the individual defects are described in the schedule of photographs.`);
     for (const l of lv) {
       const ps = photos.filter(p => p.levelId === l.id);
       const byCond = {}; ps.forEach(p => { const c = p.condition || 'Not rated'; byCond[c] = (byCond[c] || 0) + 1; });
