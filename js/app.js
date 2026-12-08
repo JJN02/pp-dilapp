@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v26 (8 Dec 2026)';
+const APP_VERSION = 'v27 (9 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1260,6 +1260,12 @@ async function importFile() {
     const newer = async (store, rec) => { const ex = await DB.get(store, rec.id); return !ex || String(rec.updatedAt || '') >= String(ex.updatedAt || ''); };
     // a job setup or backup is the lead's master copy: its project, buildings, levels and plans replace this phone's copy
     const master = d.kind !== 'photos';
+    if (master && await DB.get('projects', pid)) {
+      const who = d.exportedBy && d.exportedBy !== me() ? `${d.exportedBy}'s` : 'a';
+      done();
+      if (!(await ask(`This is ${who} ${d.kind === 'setup' ? 'job setup' : 'Full backup'} file, not a photos file. It replaces this phone's job details, buildings, levels and plans with the ones in the file (photos are merged, none are removed). Use it?`, 'Replace and merge'))) return;
+      busy('Reading file');
+    }
     { const ex = await DB.get('projects', pid); if (!ex || (master && (d.kind === 'setup' || await newer('projects', d.project)))) await DB.put('projects', master ? d.project : ex || d.project); }
     for (const st of ['buildings', 'levels']) for (const r of d[st] || []) {
       const ex = await DB.get(st, r.id);
@@ -1271,19 +1277,24 @@ async function importFile() {
     if (!master) for (const p of d.photos || []) if (!p.planId && sentLv.get(p.levelId)) p.planId = sentLv.get(p.levelId).planId || null;
     for (const p of d.plans || []) if (master ? true : !(await DB.get('plans', p.id))) { const fz = zip.file(`plans/${p.id}.jpg`); if (fz) p.raster = new Blob([await fz.async('uint8array')], { type: 'image/jpeg' }); await DB.put('plans', p); }
     for (const s of d.sources || []) { const fz = zip.file(`sources/${s.id}.pdf`); if (fz) { s.blob = new Blob([await fz.async('uint8array')], { type: 'application/pdf' }); await DB.put('sources', s); } }
-    let np = 0, i = 0;
+    let np = 0, nAdd = 0, nUpd = 0, nSame = 0, i = 0;
     for (const p of d.photos || []) {
       busy(`Importing photo ${++i} of ${d.photos.length}`);
-      if (!(await newer('photos', p))) continue;
-      { const ex = await DB.get('photos', p.id); if (ex && ex.lockedNum && !p.lockedNum) p.lockedNum = ex.lockedNum; }
+      if (!(await newer('photos', p))) { nSame++; continue; }
+      const ex = await DB.get('photos', p.id);
+      if (ex && ex.lockedNum && !p.lockedNum) p.lockedNum = ex.lockedNum;
       const a = zip.file(`photos/${p.id}.jpg`), t = zip.file(`thumbs/${p.id}.jpg`);
       if (a) p.blob = new Blob([await a.async('uint8array')], { type: 'image/jpeg' });
+      else if (ex && ex.blob) { p.blob = ex.blob; p.w = ex.w; p.h = ex.h; } // the file has no image for it: keep ours
       if (t) p.thumb = new Blob([await t.async('uint8array')], { type: 'image/jpeg' });
-      await DB.put('photos', p); np++;
+      else if (ex && ex.thumb) p.thumb = ex.thumb;
+      if (ex && JSON.stringify({ ...ex, blob: 0, thumb: 0, updatedAt: 0, num: 0 }) === JSON.stringify({ ...p, blob: 0, thumb: 0, updatedAt: 0, num: 0 }) && !a) { nSame++; continue; }
+      await DB.put('photos', p); np++; if (ex) nUpd++; else nAdd++;
     }
     done(); DB.persist();
-    toast(`${d.kind === 'photos' ? `${np} photos from ${d.exportedBy || 'team member'} merged` : 'Job loaded'}`, 3500);
-    await openProject(pid);
+    const from = d.kind === 'photos' ? ` from ${d.exportedBy || 'a team member'}` : '';
+    const summary = `${d.kind === 'photos' ? 'Photos merged' : 'Job loaded'}${from}: ${nAdd} new photo${nAdd === 1 ? '' : 's'} added, ${nUpd} updated, ${nSame} already up to date. Nothing was removed.`;
+    await openProject(pid); ask(summary, 'OK');
   } catch (e) { done(); toast('Import failed: ' + e.message, 5000); console.error(e); }
 }
 
