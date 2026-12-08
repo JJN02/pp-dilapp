@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v18 (8 Dec 2026)';
+const APP_VERSION = 'v19 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -195,10 +195,16 @@ const Staff = {
   initials(name) { const x = this.find(name); return x && x.initials ? x.initials : ''; },
   // title for the report sign-off: the signature block's title where there is one, else the staff list title
   title(name) { const x = this.find(name); return x ? (x.signTitle || x.title || '') : ''; },
+  email(name) { const x = this.find(name); return x && x.email ? x.email : ''; },
+  quals(name) { const x = this.find(name); return x && x.quals ? x.quals : ''; },
   signature(name) { const x = this.find(name); return x && x.signature ? x.signature : null; },
   refreshList() {
     let dl = document.getElementById('ppstaff'); if (!dl) { dl = document.createElement('datalist'); dl.id = 'ppstaff'; document.body.append(dl); }
     dl.innerHTML = this.list().map(x => `<option value="${E(x.name)}">${E(x.title || '')}</option>`).join('');
+    const more = (id, vals) => { let d = document.getElementById(id); if (!d) { d = document.createElement('datalist'); d.id = id; document.body.append(d); } d.innerHTML = [...new Set(vals.filter(Boolean))].sort().map(v => `<option value="${E(v)}">`).join(''); };
+    more('pptitles', this.list().flatMap(x => [x.title, x.signTitle]));
+    more('ppemails', this.list().map(x => x.email));
+    more('ppquals', this.list().map(x => x.quals));
   },
   async load() {
     const f = await pickFile('.json,application/json,text/plain');
@@ -663,9 +669,10 @@ function teamSheet() {
   const P = J().project;
   const s = sheet(`<h2>Team</h2><label class="f">People on this job (one per line)</label><textarea id="tm">${E((P.team || []).join('\n'))}</textarea>
     <label class="f">Job lead (receives photo files)</label><input type="text" id="ln" list="ppstaff" value="${E(P.leadName || '')}">
-    <label class="f">Job lead email</label><input type="text" id="le" value="${E(P.leadEmail || '')}" inputmode="email" autocapitalize="off">
+    <label class="f">Job lead email</label><input type="text" id="le" list="ppemails" value="${E(P.leadEmail || '')}" inputmode="email" autocapitalize="off">
     <label class="f">Job folder link (SharePoint / OneDrive), optional</label><input type="text" id="lf" value="${E(P.folder || '')}" autocapitalize="off">
     <button class="btn pri block" style="margin-top:12px" data-a="ok">Save</button>`);
+  $('#ln', s).onchange = () => { const em = Staff.email($('#ln', s).value), le = $('#le', s); if (em && (!le.value.trim() || Staff.list().some(x => x.email === le.value.trim()))) le.value = em; };
   s.querySelector('[data-a=ok]').onclick = async () => {
     P.team = $('#tm', s).value.split('\n').map(x => x.trim()).filter(Boolean); P.leadName = $('#ln', s).value.trim(); P.leadEmail = $('#le', s).value.trim(); P.folder = $('#lf', s).value.trim();
     await save('projects', P); s.close(); render();
@@ -1010,7 +1017,7 @@ function renderReport() {
   const j = J(), P = j.project;
   S.repB = S.repB && bById(S.repB) ? S.repB : (j.buildings[0] || {}).id;
   const b = bById(S.repB);
-  const f = (id, label, val, type = 'text', ph = '') => `<label class="f">${label}</label><input type="${type}" data-pf="${id}" ${['author', 'checked', 'approved'].includes(id) ? 'list="ppstaff" autocomplete="off"' : ''} value="${E(val || '')}" placeholder="${E(ph)}">`;
+  const f = (id, label, val, type = 'text', ph = '') => `<label class="f">${label}</label><input type="${type}" data-pf="${id}" ${({ author: 'ppstaff', checked: 'ppstaff', approved: 'ppstaff', authorTitle: 'pptitles', authorQuals: 'ppquals' })[id] ? `list="${({ author: 'ppstaff', checked: 'ppstaff', approved: 'ppstaff', authorTitle: 'pptitles', authorQuals: 'ppquals' })[id]}" autocomplete="off"` : ''} value="${E(val || '')}" placeholder="${E(ph)}">`;
   const bt = (id, label, def) => `<label class="f">${label}</label><textarea data-bf="${id}" rows="5" placeholder="${E(def ? 'Leave blank to use the standard text' : '')}">${E(b[id] || '')}</textarea>`;
   main.innerHTML = `<div class="pad">
     <div class="card"><h3>Job details (all reports)</h3>
@@ -1018,6 +1025,7 @@ function renderReport() {
       <label class="f">Report type</label><select data-pf="reportType">${['Building Condition Report', 'Dilapidation Report', 'Pre-construction Dilapidation Report', 'Post-construction Dilapidation Report'].map(x => `<option ${x === P.reportType ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <div class="row"><div class="grow">${f('inspectionDate', 'Inspection date', P.inspectionDate, 'date')}</div><div class="grow">${f('reportDate', 'Report date', P.reportDate || todayISO(), 'date')}</div></div>
       <div class="row"><div class="grow">${f('author', 'Prepared by (report voice)', P.author)}</div><div class="grow">${f('authorTitle', 'Title', P.authorTitle, 'text', 'Senior Structural Engineer')}</div></div>
+      ${f('authorQuals', 'Qualifications and registration (under the signature)', P.authorQuals, 'text', 'e.g. BEng (Hons) | CPEng | RPEQ 12345')}
       <div class="row"><div class="grow">${f('checked', 'Checked', P.checked)}</div><div class="grow">${f('approved', 'Approved', P.approved)}</div><div style="width:80px">${f('rev', 'Rev', P.rev || 'A')}</div></div>
       ${f('weather', 'Weather on the day', P.weather, 'text', 'Fine, dry')}
       <label class="f">Photos per row in the report</label><select data-pf="perRow"><option value="2" ${+P.perRow !== 1 ? 'selected' : ''}>2 (compact)</option><option value="1" ${+P.perRow === 1 ? 'selected' : ''}>1 (large)</option></select>
@@ -1034,7 +1042,11 @@ function renderReport() {
       <button class="btn red sm" style="margin-top:10px" id="delJob">Delete this job from this phone</button></div></div>`;
   $$('[data-pf]', main).forEach(i => i.onchange = async () => {
     P[i.dataset.pf] = i.value;
-    if (i.dataset.pf === 'author') { const t = Staff.title(i.value); if (t) { P.authorTitle = t; const ti = $('[data-pf=authorTitle]', main); if (ti) ti.value = t; } }
+    if (i.dataset.pf === 'author') {
+      const t = Staff.title(i.value), q = Staff.quals(i.value);
+      if (t) { P.authorTitle = t; const ti = $('[data-pf=authorTitle]', main); if (ti) ti.value = t; }
+      if (Staff.find(i.value)) { P.authorQuals = q; const qi = $('[data-pf=authorQuals]', main); if (qi) qi.value = q; }
+    }
     await save('projects', P); if (i.dataset.pf === 'name') setHeader(P.name);
   });
   if (b) {

@@ -134,7 +134,7 @@ const Docx = (() => {
     let sigXml = '';
     if (sig && sig.png) { try { const bin = atob(sig.png.split(',').pop()), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); const wcm = sig.wcm || 3.6; sigXml = para(pkg.image(u, 'png', wcm, wcm * (sig.h || 558) / (sig.w || 792)), { keepNext: true, spacing: [60, 0] }); } catch (e) { console.warn('signature', e); } }
     const aTitle = project.authorTitle || (window.Staff && Staff.title(project.author)) || '';
-    body += B('Prepared by:', { keepNext: true }) + sigXml + B(sig ? String(project.author || '').toUpperCase() : (project.author || ''), { bold: true, keepNext: true }) + B(aTitle, { keepNext: true }) + B('Projex Partners Pty Ltd');
+    body += B('Prepared by:', { keepNext: true }) + sigXml + B(sig ? String(project.author || '').toUpperCase() : (project.author || ''), { bold: true, keepNext: true }) + ((project.authorQuals != null ? project.authorQuals : (window.Staff && Staff.quals(project.author))) ? B(project.authorQuals != null ? project.authorQuals : Staff.quals(project.author), { keepNext: true, size: 9 }) : '') + B(aTitle, { keepNext: true }) + B('Projex Partners Pty Ltd');
 
     // ---------- appendices ----------
     const appx = [];
