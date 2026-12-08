@@ -112,9 +112,23 @@ const Maps = {
     ctx.restore();
   },
 
+  // ----- print scale on the A3 sheet -----
+  SCALES: [20, 25, 50, 75, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1250, 1500, 2000, 2500, 5000],
+  FRAME: { w: 1155 - 62, h: 805 - 142 }, // drawing frame inside the A3 title block, in points
+  ptPerPx(plan, N) { const m = this.mPerPx(plan); return m ? m * 1000 / N / 0.352778 : null; },
+  // the largest standard scale (smallest N) at which the plan fits the frame
+  fitScale(plan) {
+    const m = this.mPerPx(plan); if (!m) return null;
+    for (const N of this.SCALES) { const k = this.ptPerPx(plan, N); if (plan.w * k <= this.FRAME.w * 1.005 && plan.h * k <= this.FRAME.h * 1.005) return N; }
+    return this.SCALES[this.SCALES.length - 1];
+  },
+  fits(plan, N) { const k = this.ptPerPx(plan, N); return !k || (plan.w * k <= this.FRAME.w * 1.005 && plan.h * k <= this.FRAME.h * 1.005); },
+  // one scale for the whole set: the largest standard scale every scaled plan fits at
+  commonScale(plans) { const f = plans.map(p => this.fitScale(p)).filter(Boolean); return f.length ? Math.max(...f) : null; },
+
   // ----- editable PDF (A3 landscape) on the Projex Partners A3 title block, one sheet per level -----
   async buildPdf(job, sheets, meta = {}) {
-    // sheets: [{building, level, plan, photos}]
+    // sheets: [{building, level, plan, photos, scaleN?}] (scaleN: print at 1:scaleN; none = fit to the sheet)
     const { PDFDocument, StandardFonts, rgb, PDFName, PDFHexString, PDFNumber } = PDFLib;
     const doc = await PDFDocument.create();
     const P = job.project;
@@ -136,8 +150,11 @@ const Maps = {
       const page = doc.addPage([PW, PH]);
       if (tbPage) page.drawPage(tbPage, { x: 0, y: 0, width: PW, height: PH });
       const aw = FX1 - FX0, ah = FY1 - FY0;
-      const k = Math.min(aw / plan.w, ah / plan.h);
+      const N = sh.scaleN && this.mPerPx(plan) ? sh.scaleN : null;
+      const k = N ? this.ptPerPx(plan, N) : Math.min(aw / plan.w, ah / plan.h);
       const w = plan.w * k, h = plan.h * k, px = FX0 + (aw - w) / 2, py = FY0 + (ah - h) / 2;
+      const over = w > aw + 1 || h > ah + 1; // larger than the frame at this scale: crop to the frame
+      if (over) page.pushOperators(PDFLib.pushGraphicsState(), PDFLib.rectangle(FX0, FY0, aw, ah), PDFLib.clip(), PDFLib.endPath());
       let drawn = false;
       if (plan.kind === 'pdf' && plan.sourceId && plan.view) {
         try {
@@ -158,6 +175,7 @@ const Maps = {
         const im = plan.raster.type === 'image/png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
         page.drawImage(im, { x: px, y: py, width: w, height: h, opacity: 0.75 });
       }
+      if (over) page.pushOperators(PDFLib.popGraphicsState());
       // north arrow (top right of frame) and scale bar (bottom left of frame)
       page.drawRectangle({ x: FX1 - 62, y: FY1 - 72, width: 58, height: 68, color: rgb(1, 1, 1), opacity: 0.85 });
       this._pdfNorth(page, FX1 - 33, FY1 - 42, 20, plan.north || 0, bold);
@@ -166,14 +184,12 @@ const Maps = {
       if (mpp) {
         mPerPt = mpp / k;
         const ratio = mPerPt / 0.000352778; // paper mm per pt
-        const nice = [50, 75, 100, 125, 150, 200, 250, 300, 400, 500, 750, 1000, 1250, 1500, 2000, 2500];
-        const n = nice.reduce((a, b) => Math.abs(b - ratio) < Math.abs(a - ratio) ? b : a);
-        scaleTxt = Math.abs(n - ratio) / ratio < 0.04 ? `1:${n} @ A3` : `1:${Math.round(ratio / 5) * 5} @ A3`;
+        scaleTxt = N ? `1:${N} @ A3` : `1:${Math.round(ratio / 5) * 5} @ A3 (approx.)`;
         const Lm = this.niceLen(160 * mPerPt), Lp = Lm / mPerPt, sx = FX0 + 10, sy = FY0 + 12;
         page.drawRectangle({ x: sx - 6, y: sy - 14, width: Lp + 50, height: 36, color: rgb(1, 1, 1), opacity: 0.85 });
         for (let i = 0; i < 4; i++) page.drawRectangle({ x: sx + i * Lp / 4, y: sy, width: Lp / 4, height: 5, color: i % 2 ? rgb(1, 1, 1) : rgb(0.1, 0.1, 0.1), borderColor: rgb(0.1, 0.1, 0.1), borderWidth: 0.5 });
         page.drawText('0', { x: sx - 2, y: sy + 9, size: 7, font }); page.drawText(`${Lm} m`, { x: sx + Lp - 8, y: sy + 9, size: 7, font });
-        page.drawText('Scale bar (calibrated on site plan)', { x: sx, y: sy - 10, size: 6.5, font, color: rgb(0.35, 0.35, 0.35) });
+        page.drawText(N ? `Scale 1:${N} at A3` : 'Scale bar (calibrated on site plan)', { x: sx, y: sy - 10, size: 6.5, font, color: rgb(0.35, 0.35, 0.35) });
         const nf = ctx.obj({ Type: 'NumberFormat', U: PDFHexString.fromText('m'), C: PDFNumber.of(mPerPt), D: PDFNumber.of(1000), SS: PDFHexString.fromText('') });
         const af = ctx.obj({ Type: 'NumberFormat', U: PDFHexString.fromText('sq m'), C: PDFNumber.of(1), D: PDFNumber.of(100) });
         const measure = ctx.obj({ Type: 'Measure', Subtype: 'RL', R: PDFHexString.fromText(scaleTxt), X: [nf], D: [nf], A: [af] });
@@ -190,24 +206,25 @@ const Maps = {
       page.drawText('Photo number, location and', { x: lx + 46, y: ly + 17, size: 7, font });
       page.drawText('direction of view', { x: lx + 46, y: ly + 8, size: 7, font });
       // editable title block fields (FreeText markups)
-      const F = (x, y, t, size = 8, b = false) => { if (t) this._freeText(doc, page, x, y, String(t), size, b); };
-      F(346, 103, clip(P.client, 55), 9);
-      F(346, 79, 'PHOTO LOCATION PLAN', 11, true);
-      F(346, 64, clip(`${level.name}`, 42), 11, true);
-      F(621, 104, clip(building.name, 52), 9, true);
-      F(621, 92, clip(building.address || P.address, 55), 8.5);
-      F(621, 80, clip(P.name, 55), 8.5);
-      F(621, 68, clip(P.reportType || 'Building Condition Report', 55), 8.5);
-      F(903, 103, date, 9);
-      F(986, 103, ini(meta.design || P.author), 9);
-      F(1069, 103, ini(P.checked), 9);
-      F(903, 67, scaleTxt, 9);
-      F(986, 67, ini(P.author), 9);
-      F(1069, 67, P.projectNo || '', 9);
-      F(903, 37, clip(P.approved || '', 22), 8);
-      F(986, 30, `PL-${String(sheetNo).padStart(2, '0')}`, 16);
-      F(1121, 30, meta.rev || P.rev || 'A', 16);
-      F(60, 74, meta.rev || P.rev || 'A', 7); F(84, 74, date, 7); F(135, 74, clip(meta.revDesc || 'ISSUED WITH CONDITION REPORT', 40), 7); F(292, 74, ini(P.author), 7);
+      // each field is shrunk to fit its box (width in points); long level names wrap to a second line
+      const F = (x, y, t, size, b, maxW) => { if (!t) return; const r = this._fit(String(t), size, b, maxW); this._freeText(doc, page, x, y, r.text, r.size, b); };
+      F(346, 104, P.client, 9, false, 258);
+      F(346, 70, 'PHOTO LOCATION PLAN', 10.5, true, 258);
+      { const lv = this._wrap(String(level.name || ''), 10, true, 258, 8); lv.lines.forEach((ln, i) => F(346, 55 - i * lv.size * 1.25, ln, lv.size, true, 258)); }
+      F(621, 104, building.name, 9, true, 266);
+      F(621, 92, building.address || P.address, 8.5, false, 266);
+      F(621, 80, P.name, 8.5, false, 266);
+      F(621, 68, P.reportType || 'Building Condition Report', 8.5, false, 266);
+      F(903, 103, date, 9, false, 72);
+      F(986, 103, ini(meta.design || P.author), 9, false, 72);
+      F(1069, 103, ini(P.checked), 9, false, 86);
+      F(903, 67, scaleTxt, 9, false, 72);
+      F(986, 67, ini(P.author), 9, false, 72);
+      F(1069, 67, P.projectNo || '', 9, false, 86);
+      F(903, 37, P.approved || '', 8, false, 72);
+      F(986, 30, `PL-${String(sheetNo).padStart(2, '0')}`, 16, false, 110);
+      F(1121, 30, meta.rev || P.rev || 'A', 16, false, 36);
+      F(60, 74, meta.rev || P.rev || 'A', 7, false, 20); F(84, 74, date, 7, false, 46); F(135, 74, meta.revDesc || 'ISSUED WITH CONDITION REPORT', 7, false, 150); F(292, 74, ini(P.author), 7, false, 22);
       F(183, 19.5, new Date().toLocaleString('en-AU'), 5.5);
       // photo marker annotations
       const r = Math.max(6.5, Math.min(10, Math.sqrt(w * h) / 75)), Ln = r * 3.1;
@@ -242,9 +259,32 @@ const Maps = {
     doc.catalog.set(PDFName.of('AcroForm'), ctx.obj({ Fields: [], DR: { Font: { Helv: font.ref, HeBo: bold.ref } }, DA: PDFLib.PDFString.of('/Helv 9 Tf 0 g') }));
     return await doc.save();
   },
+  _safe(t) { return String(t).replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[^\x20-\x7E]/g, '-'); },
+  _w(t, size, b) { return (b ? this._fonts.HeBo : this._fonts.Helv).widthOfTextAtSize(this._safe(t), size); },
+  // shrink to fit (down to 70%), then cut with an ellipsis
+  _fit(text, size, b, maxW) {
+    if (!maxW) return { text, size };
+    let s = size; while (s > size * 0.7 && this._w(text, s, b) > maxW) s -= 0.25;
+    let t = text; if (this._w(t, s, b) > maxW) { while (t.length > 1 && this._w(t + '...', s, b) > maxW) t = t.slice(0, -1); t = t.trimEnd() + '...'; }
+    return { text: t, size: s };
+  },
+  // one line if it fits at the full size, otherwise two lines at up to minSize
+  _wrap(text, size, b, maxW, minSize) {
+    if (this._w(text, size, b) <= maxW) return { lines: [text], size };
+    const words = text.split(/\s+/);
+    for (let s = size; s >= minSize; s -= 0.5) {
+      let l1 = ''; let i = 0;
+      for (; i < words.length; i++) { const t = (l1 ? l1 + ' ' : '') + words[i]; if (this._w(t, s, b) > maxW) break; l1 = t; }
+      const l2 = words.slice(i).join(' ');
+      if (l1 && this._w(l2, s, b) <= maxW) return { lines: [l1, l2], size: s };
+    }
+    let l1 = ''; let i = 0;
+    for (; i < words.length; i++) { const t = (l1 ? l1 + ' ' : '') + words[i]; if (this._w(t, minSize, b) > maxW) break; l1 = t; }
+    return { lines: [l1 || text, words.slice(l1 ? i : words.length).join(' ')].filter(Boolean), size: minSize };
+  },
   _freeText(doc, page, x, y, text, size, isBold) {
     const f = isBold ? this._fonts.HeBo : this._fonts.Helv, fn = isBold ? 'HeBo' : 'Helv';
-    const safe = text.replace(/[^\x20-\x7E]/g, '-');
+    const safe = this._safe(text);
     const tw = f.widthOfTextAtSize(safe, size), pad = 2;
     const bw = tw + pad * 2 + 2, bh = size * 1.35 + pad;
     const rect = [x - pad, y - size * 0.3 - pad, x - pad + bw, y - size * 0.3 - pad + bh];

@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v15 (8 Dec 2026)';
+const APP_VERSION = 'v16 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -26,6 +26,40 @@ function sheet(html, o = {}) {
   if (!o.full && !o.modal) bg.addEventListener('click', e => { if (e.target === bg) close(); });
   function close() { bg.remove(); o.onClose && o.onClose(); }
   bg.close = close; return bg;
+}
+// print scale for each photo plan sheet: one common scale for the set, with a per-plan override
+const SCALE_OPTS = Maps.SCALES.filter(n => n >= 50);
+function pdfScales(b, sheets) {
+  return new Promise(res => {
+    const scaled = sheets.filter(x => Maps.mPerPx(x.plan));
+    const common = Maps.commonScale(scaled.map(x => x.plan));
+    const setN = () => b.pdfScale === 'fit' ? null : (b.pdfScale && b.pdfScale !== 'auto' ? +b.pdfScale : common);
+    const optList = (sel, extra) => extra + SCALE_OPTS.map(n => `<option value="${n}" ${String(sel) === String(n) ? 'selected' : ''}>1:${n}</option>`).join('');
+    const s = sheet(`<h3>Plan scales (A3)</h3>
+      <label class="f">Scale for the whole set</label>
+      <select id="setsc">${optList(b.pdfScale || 'auto', `<option value="auto" ${!b.pdfScale || b.pdfScale === 'auto' ? 'selected' : ''}>Auto, same for all levels${common ? ` (1:${common})` : ''}</option><option value="fit" ${b.pdfScale === 'fit' ? 'selected' : ''}>Fit each sheet (scales differ)</option>`)}</select>
+      <div id="rows" style="margin-top:10px"></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-a="no">Cancel</button><button class="btn pri" data-a="ok">Make PDF</button></div>`, { onClose: () => res(false) });
+    const draw = () => {
+      const N = setN();
+      $('#rows', s).innerHTML = sheets.map((x, i) => {
+        const pl = x.plan, has = !!Maps.mPerPx(pl), use = has ? (pl.pdfScale || N) : null, fit = has ? Maps.fitScale(pl) : null;
+        const warn = use && !Maps.fits(pl, use) ? `<div style="color:#c62828;font-size:13px">Too big for the sheet at 1:${use}: it will be cropped. 1:${fit} fits. <a href="#" data-fix="${i}">Use 1:${fit} for this plan</a></div>` : '';
+        return `<div style="padding:8px 0;border-top:1px solid #e3e7ec"><div class="row"><div class="grow"><b>${E(x.level.name)}</b><div class="muted" style="font-size:13px">${has ? (use ? `1:${use}${pl.pdfScale ? ' (own scale)' : ''}` : 'fitted to the sheet') : 'no scale set on this plan: fitted to the sheet'}</div></div>
+          ${has ? `<select data-ps="${i}" style="width:42%">${optList(pl.pdfScale || '', `<option value="">Same as the set${N ? ` (1:${N})` : ''}</option>`)}</select>` : ''}</div>${warn}</div>`;
+      }).join('');
+      $$('[data-ps]', s).forEach(el => el.onchange = async () => { const pl = sheets[+el.dataset.ps].plan; pl.pdfScale = el.value ? +el.value : null; await save('plans', pl); draw(); });
+      $$('[data-fix]', s).forEach(el => el.onclick = async e => { e.preventDefault(); const pl = sheets[+el.dataset.fix].plan; pl.pdfScale = Maps.fitScale(pl); await save('plans', pl); draw(); });
+    };
+    $('#setsc', s).onchange = async e => { b.pdfScale = e.target.value; await save('buildings', b); draw(); };
+    draw();
+    s.querySelector('[data-a=no]').onclick = () => { s.remove(); res(false); };
+    s.querySelector('[data-a=ok]').onclick = () => {
+      const N = setN();
+      sheets.forEach(x => { x.scaleN = Maps.mPerPx(x.plan) ? (x.plan.pdfScale || N || null) : null; });
+      s.remove(); res(true);
+    };
+  });
 }
 function ask(msg, okLabel = 'OK', danger) {
   return new Promise(res => {
@@ -1002,6 +1036,7 @@ function renderReport() {
       await freezeLocked();
       const sheets = levelsOf(b.id).flatMap(l => levelSheets(l, j.photos.filter(p => p.levelId === l.id && p.include !== false)).map(x => ({ building: b, ...x }))).filter(x => x.photos.length);
       if (!sheets.length) return toast('No levels with a plan and photos yet');
+      if (!(await pdfScales(b, sheets))) return;
       busy('Building photo plans');
       try { const bytes = await Maps.buildPdf(j, sheets, { title: b.name, date: new Date(P.reportDate || Date.now()).toLocaleDateString('en-AU') }); done(); shareFile(new Blob([bytes], { type: 'application/pdf' }), fname(`${P.projectNo ? P.projectNo + ' ' : ''}${b.name} - Photo Location Plans Rev ${P.rev || 'A'}.pdf`)); }
       catch (e) { done(); console.error(e); toast('PDF failed: ' + e.message, 5000); }
