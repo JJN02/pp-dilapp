@@ -220,7 +220,7 @@ const Staff = {
 window.Staff = Staff;
 function settingsSheet() {
   const s = sheet(`<h2>Settings (this phone)</h2><p class="muted">App version ${APP_VERSION}</p>
-    <label class="f">Your name</label><input type="text" id="st_me" list="ppstaff" value="${E(me())}" placeholder="e.g. Jarrod Novosel">
+    <label class="f">Your name</label><input type="text" id="st_me" list="ppstaff" value="${E(me())}" placeholder="Your full name">
     <label class="f">PP staff list</label><div class="row"><div class="grow muted">${Staff.list().length ? `${Staff.list().length} people${Staff.data().version ? ', ' + E(Staff.data().version) : ''}` : 'Not loaded. Load the PP staff file once on this phone.'}</div><button class="btn sm" data-a="stf">${Staff.list().length ? 'Replace' : 'Load file'}</button></div>
     <label class="f">Compass declination (degrees east). Brisbane is about 11.</label><input type="number" id="st_dec" value="${E(LS.get('pp_decl', '11'))}" step="0.1">
     <p class="muted">Voice notes are tidied on the phone (units, filler words, capitals). Send the wording file from the Report tab to Claude for a full professional polish, then import it back.</p>
