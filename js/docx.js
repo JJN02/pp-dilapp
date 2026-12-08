@@ -211,9 +211,10 @@ const Docx = (() => {
           if (!p) { row.push('<w:p/>'); continue; }
           done++; progress(`Adding photo ${done} of ${photosAll.length}`);
           let im = '';
-          if (p.blob) {
+          const pb = window.photoBlob ? await window.photoBlob(p) : p.blob;
+          if (pb) {
             const [w, h] = fitBox(p.w || 4, p.h || 3, boxW, boxH);
-            const jb = await reportJpeg(p.blob);
+            const jb = await reportJpeg(pb);
             im = jb ? para(pkg.image(jb, 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] }) : para(run('[Image not available on this device]', { size: 9, color: 'D62828' }), { align: 'center', keepNext: true, spacing: [600, 600] });
           }
           const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');

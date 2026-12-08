@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v28 (9 Dec 2026)';
+const APP_VERSION = 'v29 (9 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -92,7 +92,7 @@ async function shareFile(blob, name, info = '') {
   const url = URL.createObjectURL(blob);
   const ua = navigator.userAgent, mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(ua));
   const canShare = mobile && navigator.canShare && navigator.canShare({ files: [file] });
-  const s = sheet(`<h3>${E(name)}</h3><p class="muted">${(blob.size / 1048576).toFixed(1)} MB ready.${mobile ? '' : ' Download it, then email it or save it to OneDrive. On the phone, tap Open job file and pick it from Mail\'s attachment (Save to Files) or from OneDrive.'}</p>${info}
+  const s = sheet(`<h3>${E(name)}</h3><p class="muted">${(blob.size / 1048576).toFixed(1)} MB ready.${mobile ? '' : ' Download it, then email it or save it to OneDrive. On the phone, tap Import file and pick it from Mail\'s attachment (Save to Files) or from OneDrive.'}</p>${info}
     <div class="row" style="margin-top:12px">${canShare ? '<button class="btn pri grow" data-a="share">Share / Save to Files…</button>' : ''}<a class="btn ${canShare ? '' : 'pri '}grow" style="text-align:center;text-decoration:none" href="${url}" download="${E(name)}" data-a="dl">Download</a></div>
     <button class="btn block" style="margin-top:8px" data-a="close">Done</button>`);
   const sb = s.querySelector('[data-a=share]');
@@ -102,11 +102,21 @@ async function shareFile(blob, name, info = '') {
 }
 const fname = s => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
 
+/* ---------- tips: shown until "Got it" on this phone ---------- */
+function tip(key, html) { return LS.get('pp_tip_' + key) ? '' : `<div class="warnbox" data-tipbox="${key}" style="margin:6px 8px;padding:8px 10px;font-size:13px;background:#eef5fc;border-color:#b9d3ec;color:#123">💡 ${html} <button class="btn sm" data-gotit="${key}" style="margin-left:6px">Got it</button></div>`; }
+document.addEventListener('click', e => { const b = e.target.closest && e.target.closest('[data-gotit]'); if (!b) return; LS.set('pp_tip_' + b.dataset.gotit, '1'); const x = document.querySelector(`[data-tipbox="${b.dataset.gotit}"]`); if (x) x.remove(); });
 /* ---------- data ---------- */
+// full-size image of a photo (jobs keep only thumbnails in memory)
+async function photoBlob(p) { if (!p) return null; if (p.blob) return p.blob; const r = await DB.get('photos', p.id); return r ? r.blob || null : null; }
+window.photoBlob = photoBlob;
+// one object URL per thumbnail, released when the thumbnail changes
+const THUMBS = new Map();
+function thumbURL(p) { const b = p.thumb; if (!b) return ''; const c = THUMBS.get(p.id); if (c && c.b === b) return c.u; if (c) URL.revokeObjectURL(c.u); const u = URL.createObjectURL(b); THUMBS.set(p.id, { b, u }); return u; }
 async function loadJob(pid) {
   const project = await DB.get('projects', pid);
   if (!project) { S.job = null; return null; }
-  const [buildings, levels, plans, photos] = await Promise.all(['buildings', 'levels', 'plans', 'photos'].map(s => DB.byProject(s, pid)));
+  const [buildings, levels, plans] = await Promise.all(['buildings', 'levels', 'plans'].map(s => DB.byProject(s, pid)));
+  const photos = await DB.photosLight(pid);
   buildings.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
   levels.sort((a, b) => a.order - b.order);
   S.job = { project, buildings, levels, plans, photos };
@@ -163,7 +173,7 @@ async function renderProjects() {
   const ps = (await DB.all('projects')).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   main.innerHTML = `<div class="pad">
     ${!me() ? `<div class="warnbox">Add your name in <b>Settings</b> first. It goes on your photos and tells the team which levels are yours.</div>` : ''}
-    <div class="row" style="margin-bottom:12px"><button class="btn pri grow" data-a="new">New job</button><button class="btn grow" data-a="imp">Open job file</button></div>
+    <div class="row" style="margin-bottom:12px"><button class="btn pri grow" data-a="new">New job</button><button class="btn grow" data-a="imp" style="line-height:1.15">Import file<br><span class="muted" style="font-size:11px;font-weight:400">Backups, team photos, job setups or polished wording</span></button></div>
     <div class="card list">${ps.length ? ps.map(p => `<div class="it"><div class="grow"><b>${E(p.name)}</b><div class="muted">${E(p.client || '')} ${p.projectNo ? '· ' + E(p.projectNo) : ''}</div></div><button class="btn sm" data-open="${p.id}">Open</button></div>`).join('') : '<div class="empty">No jobs yet. Start a new job, or open a job file the job lead shared with you.</div>'}</div>
     <p class="muted">Everything is stored on this phone only. Add this page to your Home Screen (Share › Add to Home Screen) so iOS keeps the data and the app works offline.</p><p class="muted" style="text-align:center">App version ${APP_VERSION}</p></div>`;
   main.querySelector('[data-a=new]').onclick = newProject;
@@ -223,8 +233,10 @@ function settingsSheet() {
     <label class="f">Your name</label><input type="text" id="st_me" list="ppstaff" value="${E(me())}" placeholder="Your full name">
     <label class="f">PP staff list</label><div class="row"><div class="grow muted">${Staff.list().length ? `${Staff.list().length} people${Staff.data().version ? ', ' + E(Staff.data().version) : ''}` : 'Not loaded. Load the PP staff file once on this phone.'}</div><button class="btn sm" data-a="stf">${Staff.list().length ? 'Replace' : 'Load file'}</button></div>
     <label class="f">Compass declination (degrees east). Brisbane is about 11.</label><input type="number" id="st_dec" value="${E(LS.get('pp_decl', '11'))}" step="0.1">
+    <label class="f">Tips</label><button class="btn sm" data-a="tips">Show tips again</button>
     <p class="muted">Voice notes are tidied on the phone (units, filler words, capitals). Send the wording file from the Report tab to Claude for a full professional polish, then import it back.</p>
     <div class="row" style="margin-top:12px"><button class="btn pri grow" data-a="ok">Save</button></div>`);
+  s.querySelector('[data-a=tips]').onclick = () => { Object.keys(localStorage).filter(k => k.startsWith('pp_tip_')).forEach(k => localStorage.removeItem(k)); LS.set('pp_postip', '0'); toast('Tips will show again'); s.close(); render(); };
   s.querySelector('[data-a=stf]').onclick = async () => { if (await Staff.load()) { s.close(); settingsSheet(); } };
   s.querySelector('[data-a=ok]').onclick = () => {
     LS.set('pp_me', $('#st_me', s).value.trim()); LS.set('pp_decl', $('#st_dec', s).value || '11');
@@ -292,6 +304,7 @@ async function renderCapture() {
   main.innerHTML = `<div id="cap">
     <div class="sel"><select id="selB">${j.buildings.map(b => `<option value="${b.id}" ${b.id === S.capB ? 'selected' : ''}>${E(b.name)}</option>`).join('')}</select>
       <select id="selL">${lv.map(l => `<option value="${l.id}" ${l.id === S.capL ? 'selected' : ''}>${E(l.name)}${l.assignee ? ' · ' + E(l.assignee) : ''}${l.assignee && l.assignee === mine ? ' (you)' : ''}</option>`).join('')}</select><button class="btn sm" id="lvMore" aria-label="Level options">⋯</button></div>
+    ${tip('capture', 'Pick the level, tap where you are standing on the plan, check the red arrow points the way the camera faces (drag it if not), then tap <b>Photo</b>. Describe it by voice or typing after.')}
     ${level && level.assignee && mine && level.assignee !== mine ? `<div class="warnbox" style="margin:4px 8px;padding:6px 10px;font-size:13px">${E(level.name)} is assigned to <b>${E(level.assignee)}</b>. Photos you take here are still saved as yours.</div>` : ''}
     <div id="capView" style="flex:1;position:relative">${plan ? '' : `<div class="empty">No plan for this level yet.<br><br><button class="btn pri" id="setPlan">Add plan (photo of evacuation diagram, PDF, image or grid)</button><br><br><span class="muted">You can still take photos now and place them later.</span></div>`}</div>
     <div class="bar"><button class="round ${C.want ? "on" : ""}" id="cmp" aria-label="Compass"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
@@ -433,7 +446,7 @@ function calibrateSheet(level) {
 async function shoot() {
   const level = lById(S.capL); if (!level) return toast('Pick a level first');
   const plan = planOf(level);
-  if (plan && !S.cur) toast('Tip: tap your position on the plan first. Saving without a position for now.');
+  if (plan && !S.cur && +LS.get('pp_postip', 0) < 3) { LS.set('pp_postip', String(+LS.get('pp_postip', 0) + 1)); toast('Tip: tap your position on the plan first. Saving without a position for now.'); }
   const dir = liveDir();
   const snap = { planId: level.planId || null, u: S.cur ? S.cur.u : null, v: S.cur ? S.cur.v : null, dir: S.cur ? dir : null, heading: C.on && C.mag != null ? trueBearing(level) : null, pitch: C.pitch, manual: S.manualDir != null };
   C.wasOn = C.on; S.manualDir = null; S.sameSpot = true; S.gpsAcc = null; // the next photo follows the compass again
@@ -476,9 +489,11 @@ function voiceLogSheet() {
   s.querySelector('[data-a=clr]').onclick = () => { VLOG.length = 0; s.close(); };
   s.querySelector('[data-a=x]').onclick = () => s.close();
 }
-function photoSheet(p, isNew) {
+async function photoSheet(p, isNew) {
   const level = lById(p.levelId), b = bById(p.buildingId);
-  const url = URL.createObjectURL(p.blob);
+  const full = await photoBlob(p);
+  const url = full ? URL.createObjectURL(full) : (p.thumb ? thumbURL(p) : '');
+  if (full) setTimeout(() => URL.revokeObjectURL(url), 60000);
   const num = isNew ? J().photos.filter(x => x.buildingId === p.buildingId).length + 1 : p.num;
   const chips = (list, val, name) => list.map(x => `<button type="button" class="btn sm ${x === val ? 'pri' : ''}" data-${name}="${E(x)}">${E(x)}</button>`).join('');
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -487,7 +502,7 @@ function photoSheet(p, isNew) {
       <img class="photoPrev" id="pv" src="${url}" alt="">
       <div class="row" style="margin:8px 0"><button class="btn sm grow" data-a="retake">Retake photo</button>${!isNew ? '<button class="btn sm grow" data-a="move">Move on plan</button>' : ''}</div>
       <button class="mic" id="mic" type="button">${SR ? '● Tap to talk' : 'Voice: tap the text box and use the keyboard microphone'}</button><div style="text-align:right;margin-top:2px"><a href="#" class="muted" style="font-size:11px" data-a="vlog">voice log</a></div>
-      <div class="row" style="margin-top:6px"><button class="btn sm" data-a="clear">Clear and re-record</button><button class="btn sm" data-a="polish">${Wording.enabled() ? 'Rewrite in report language' : 'Tidy wording'}</button><button class="btn sm" data-a="undo" ${p.raw ? '' : 'hidden'}>Show what I said</button></div>
+      <div class="row" style="margin-top:6px"><button class="btn sm" data-a="clear">Clear and re-record</button><button class="btn sm" data-a="polish">${Wording.enabled() ? 'Rewrite in report language' : 'Tidy wording'}</button><button class="btn sm" data-a="undo" ${p.raw ? '' : 'hidden'}>Undo tidy</button></div>
       <label class="f">Description (schedule of photographs)</label><textarea id="desc" rows="4" placeholder="e.g. Hairline crack approx. 0.2 mm wide, 1.5 m long, in north boundary wall near grid 3">${E(p.description)}</textarea>
       <label class="f">Short caption under the photo (optional, blank uses the description)</label><input type="text" id="cap" value="${E(p.caption || '')}" placeholder="e.g. Ceiling crack, Bedroom 1">
       <label class="f">Element</label><div class="row" id="els">${chips(Report.ELEMENTS, p.element, 'el')}</div>
@@ -648,11 +663,11 @@ function moveBar(p) {
 /* ---------- buildings, levels, team ---------- */
 function renderPlans() {
   const j = J(), P = j.project;
-  main.innerHTML = `<div class="pad">
-    <div class="card"><h3>Team</h3>
+  main.innerHTML = `<div class="pad">${backupBanner()}${tip('plans', 'Set up before site: add each building, its levels, a plan for each level (PDF, photo of the evacuation diagram or a grid), then assign levels to people and <b>Share job setup</b> with the team.')}
+    <div class="card"><h3>Team files</h3>
       <p class="muted">Job lead receives everyone's photos: <b>${E(P.leadName || '-')}</b>${P.leadEmail ? ' · ' + E(P.leadEmail) : ''}</p>
       <div class="row">${(P.team || []).map(n => `<span class="pill">${E(n)}</span>`).join('')}<button class="btn sm" data-a="team">Edit team</button></div>
-      <div class="row" style="margin-top:10px"><button class="btn sm grow" data-a="shareSetup">Share job setup to team</button><button class="btn sm grow" data-a="sendMine">Send my photos to lead</button><button class="btn sm grow" data-a="imp">Import file</button></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn sm grow" data-a="shareSetup">Share job setup to team</button><button class="btn sm grow" data-a="sendMine">Send my photos to lead</button><button class="btn sm grow" data-a="imp" style="line-height:1.15">Import file<br><span class="muted" style="font-size:11px;font-weight:400">Backups, team photos, job setups or polished wording</span></button></div></div>
     ${j.buildings.map(b => `<div class="card"><div class="row"><h3 class="grow">${E(b.name)}</h3><button class="btn sm" data-eb="${b.id}">Edit</button></div>
       <div class="muted">${E(b.address || '')}</div>
       <div class="list">${levelsOf(b.id).map(l => { const pl = planOf(l); const n = j.photos.filter(p => p.levelId === l.id).length; return `<div class="it"><div class="grow"><b>${E(l.name)}</b> <span class="muted">${n} photo${n === 1 ? '' : 's'}</span><div class="row" style="gap:4px;margin-top:3px">${pl ? `<span class="pill ok">plan</span>${pl.scale ? '<span class="pill ok">scaled</span>' : '<span class="pill warn">no scale</span>'}${pl.shared ? '<span class="pill">typical</span>' : ''}` : '<span class="pill warn">no plan</span>'}${l.assignee ? `<span class="pill">${E(l.assignee)}</span>` : ''}</div></div>
@@ -1004,7 +1019,7 @@ function renderPhotos() {
   const mine = me();
   main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><select id="pb" class="grow">${j.buildings.map(b => `<option value="${b.id}" ${b.id === S.repB ? 'selected' : ''}>${E(b.name)} (${j.photos.filter(p => p.buildingId === b.id).length})</option>`).join('')}</select></div>
     ${Wording.enabled() && ps.length ? '<button class="btn block" style="margin-bottom:10px" id="harm">Make all descriptions read in one voice</button>' : ''}
-    ${levelsOf(S.repB).map(l => { const lp = ps.filter(p => p.levelId === l.id); if (!lp.length) return ''; return `<h3 style="margin:14px 0 8px">${E(l.name)} <span class="muted">${lp.length}</span></h3><div class="thumbs">${lp.map(p => { const u = URL.createObjectURL(p.thumb || p.blob); thumbUrls.push(u); return `<button class="thumb" data-p="${p.id}"><img src="${u}" alt="" loading="lazy"><div><b>${p.num}</b> ${E((p.description || 'No description').slice(0, 70))}${p.u == null ? ' <span class="pill warn">no position</span>' : ''}${p.include === false ? ' <span class="pill warn">excluded</span>' : ''}${p.inspector && p.inspector !== mine ? ` <span class="muted">· ${E(p.inspector)}</span>` : ''}</div></button>`; }).join('')}</div>`; }).join('') || '<div class="empty">No photos for this building yet.</div>'}</div>`;
+    ${levelsOf(S.repB).map(l => { const lp = ps.filter(p => p.levelId === l.id); if (!lp.length) return ''; return `<h3 style="margin:14px 0 8px">${E(l.name)} <span class="muted">${lp.length}</span></h3><div class="thumbs">${lp.map(p => { const u = thumbURL(p); thumbUrls.push(u); return `<button class="thumb" data-p="${p.id}"><img src="${u}" alt="" loading="lazy"><div><b>${p.num}</b> ${E((p.description || 'No description').slice(0, 70))}${p.u == null ? ' <span class="pill warn">no position</span>' : ''}${p.include === false ? ' <span class="pill warn">excluded</span>' : ''}${p.inspector && p.inspector !== mine ? ` <span class="muted">· ${E(p.inspector)}</span>` : ''}</div></button>`; }).join('')}</div>`; }).join('') || '<div class="empty">No photos for this building yet.</div>'}</div>`;
   $('#pb').onchange = e => { S.repB = e.target.value; render(); };
   $$('[data-p]', main).forEach(b => b.onclick = () => photoSheet(j.photos.find(p => p.id === b.dataset.p), false));
   const hb = $('#harm'); if (hb) hb.onclick = async () => {
@@ -1025,7 +1040,7 @@ function renderReport() {
   const b = bById(S.repB);
   const f = (id, label, val, type = 'text', ph = '') => `<label class="f">${label}</label><input type="${type}" data-pf="${id}" ${({ author: 'ppstaff', checked: 'ppstaff', approved: 'ppstaff', authorTitle: 'pptitles', authorQuals: 'ppquals' })[id] ? `list="${({ author: 'ppstaff', checked: 'ppstaff', approved: 'ppstaff', authorTitle: 'pptitles', authorQuals: 'ppquals' })[id]}" autocomplete="off"` : ''} value="${E(val || '')}" placeholder="${E(ph)}">`;
   const bt = (id, label, def) => `<label class="f">${label}</label><textarea data-bf="${id}" rows="5" placeholder="${E(def ? 'Leave blank to use the standard text' : '')}">${E(b[id] || '')}</textarea>`;
-  main.innerHTML = `<div class="pad">
+  main.innerHTML = `<div class="pad">${backupBanner()}${tip('report', 'Fill in the job details once, then for each building: <b>Word report</b> and <b>Photo plans PDF</b>. Send the wording file and Word draft to Claude to polish, import it back, and make the report again. Make a <b>Full backup</b> at the end of each site day.')}
     <div class="card"><h3>Job details (all reports)</h3>
       ${f('name', 'Job name', P.name)}${f('site', 'Development site', P.site)}${f('client', 'Client', P.client)}${f('clientRef', 'Client reference no.', P.clientRef)}${f('projectNo', 'Projex project no.', P.projectNo)}
       <label class="f">Report type</label><select data-pf="reportType">${['Building Condition Report', 'Dilapidation Report', 'Pre-construction Dilapidation Report', 'Post-construction Dilapidation Report'].map(x => `<option ${x === P.reportType ? 'selected' : ''}>${x}</option>`).join('')}</select>
@@ -1045,7 +1060,7 @@ function renderReport() {
       <div class="row" style="margin-top:12px"><button class="btn pri grow" id="mkDoc">Word report</button><button class="btn pri grow" id="mkPdf">Photo plans PDF</button></div></div>` : '<div class="empty">Add a building first.</div>'}
     <div class="card"><h3>Polish the wording with Claude</h3><p class="muted">Export the wording file for this building and give it (with the Word draft) to Claude in your Dilapp project. Claude returns the same file with polished, single-voice text. Import it here and regenerate the report.</p>
       <div class="row"><button class="btn grow" id="wx">Export wording file</button><button class="btn grow" id="wi">Import polished wording</button></div></div>
-    <div class="card"><h3>Files</h3><p class="muted">Last full backup: ${P.lastBackup ? new Date(P.lastBackup).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : 'never'}</p><div class="row"><button class="btn grow" id="bk">Full backup of this job</button><button class="btn grow" id="imp2">Import file</button></div>
+    <div class="card"><h3>Files</h3><p class="muted">Last full backup: ${P.lastBackup ? new Date(P.lastBackup).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' }) : 'never'}</p><div class="row"><button class="btn grow" id="bk">Full backup of this job</button></div>
       <button class="btn red sm" style="margin-top:10px" id="delJob">Delete this job from this phone</button></div></div>`;
   $$('[data-wx]', main).forEach(bt => bt.onclick = async () => {
     const i = $('[data-pf=weather]', main); i.value = weatherToggle(i.value, bt.dataset.wx); P.weather = i.value; await save('projects', P);
@@ -1100,7 +1115,6 @@ function renderReport() {
     };
   }
   $('#bk').onclick = () => exportJob('backup');
-  $('#imp2').onclick = importFile;
   $('#wx').onclick = async () => { if (b && await exportCheck(b, 'wording file')) exportWording(b); };
   $('#wi').onclick = importWording;
   $('#delJob').onclick = async () => {
@@ -1140,8 +1154,8 @@ function exportWording(b) {
   };
   shareFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), fname(`${b.name} - wording ${todayISO()}.json`), '<p class="muted">Upload this to Claude in your project with "polish the wording", then import the file Claude gives back.</p>');
 }
-async function importWording() {
-  const f = await pickFile('.json,application/json,text/plain'); if (!f) return;
+async function importWording(file) {
+  const f = file || await pickFile('.json,application/json,text/plain'); if (!f) return;
   try {
     const d = JSON.parse(await f.text());
     if (d.app !== 'pp-dilapp-wording') throw new Error('Not a Dilapp wording file');
@@ -1167,7 +1181,7 @@ async function importWording() {
 async function readable(b) { if (!b) return false; try { await (b.slice ? b.slice(0, 16) : b).arrayBuffer(); return true; } catch (e) { return false; } }
 async function healthCheck(j, buildingId) {
   const ph = j.photos.filter(p => !buildingId || p.buildingId === buildingId), bad = [];
-  for (const p of ph) if (!(await readable(p.blob))) bad.push(p);
+  for (const p of ph) { if (!p.blob && p._img === 'bytes') continue; if ((!p.blob && p._img === 'none') || !(await readable(await photoBlob(p)))) bad.push(p); } // images kept as bytes cannot be lost
   const planIds = new Set(j.levels.filter(l => !buildingId || l.buildingId === buildingId).map(l => l.planId).filter(Boolean));
   const badPlans = []; for (const pl of j.plans.filter(p => planIds.has(p.id))) if (!(await readable(pl.raster))) badPlans.push(pl);
   return { count: ph.length, photos: bad.sort((x, y) => x.num - y.num), plans: badPlans };
@@ -1188,23 +1202,24 @@ async function openCheck() {
   if (h.photos.length || h.plans.length) await ask(`Check this job: this phone can no longer read ${[h.photos.length && `${h.photos.length} photo${h.photos.length > 1 ? 's' : ''} (${h.photos.slice(0, 12).map(p => p.num).join(', ')}${h.photos.length > 12 ? '…' : ''})`, h.plans.length && `${h.plans.length} plan${h.plans.length > 1 ? 's' : ''}`].filter(Boolean).join(' and ')}. They show as a blank or "?". ${RESTORE_TIP}`, 'OK');
 }
 // end of the site day: photos taken since the last Full backup
-async function backupNag() {
-  const j = J(); if (!j || document.hidden) return;
+// end of the site day: a banner on Buildings and Report (never a pop-up over the camera or a photo)
+function backupBanner() {
+  const j = J(); if (!j) return '';
   const P = j.project, since = P.lastBackup || '', fresh = j.photos.filter(p => String(p.takenAt || p.updatedAt || '') > since);
-  if (!fresh.length) return;
+  if (!fresh.length) return '';
   const newest = Math.max(...fresh.map(p => Date.parse(p.takenAt || p.updatedAt) || 0)), hr = new Date().getHours();
-  if (!(hr >= 15 || Date.now() - newest > 2 * 3600e3)) return;
-  const k = 'pp_bknag_' + S.pid; if (Date.now() - (+LS.get(k, 0)) < 2 * 3600e3) return; LS.set(k, String(Date.now()));
-  if (await ask(`${fresh.length} photo${fresh.length > 1 ? 's' : ''} taken since the last Full backup of this job. Make a backup now and save it to OneDrive or email it to yourself?`, 'Back up now')) exportJob('backup');
+  if (!(hr >= 15 || Date.now() - newest > 2 * 3600e3)) return '';
+  return `<div class="warnbox" style="margin:6px 8px;padding:8px 10px;font-size:13px">${fresh.length} photo${fresh.length > 1 ? 's' : ''} taken since the last Full backup. <button class="btn sm pri" data-bknow style="margin-left:6px">Back up now</button></div>`;
 }
-async function safetyChecks() { try { await openCheck(); await backupNag(); } catch (e) { console.error(e); } }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(() => { try { backupNag(); } catch (e) {} }, 800); });
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('[data-bknow]')) exportJob('backup'); });
+async function safetyChecks() { try { await openCheck(); } catch (e) { console.error(e); } }
 
 /* ---------- job files (team sharing, backup) ---------- */
 // Read a stored blob; null if the phone can no longer find it (iOS "The object can not be found here.")
 async function blobBytes(b) { if (!b) return null; try { return new Uint8Array(b.arrayBuffer ? await b.arrayBuffer() : await new Response(b).arrayBuffer()); } catch (e) { return null; } }
 async function exportJob(kind) {
   const j = J(), P = j.project;
+  if (kind === 'photos' && !me()) { toast('Add your name in Settings first, so only your photos are sent.', 4500); settingsSheet(); return; }
   busy('Packing file');
   try {
     const zip = new JSZip();
@@ -1226,7 +1241,7 @@ async function exportJob(kind) {
     if (kind === 'setup') photos = [];
     if (kind === 'photos') photos = j.photos.filter(p => !me() || !p.inspector || p.inspector === me());
     let k = 0;
-    for (const p of photos) { busy(`Packing photo ${++k} of ${photos.length}`); await add(`photos/${p.id}.jpg`, p.blob, 'photos'); await add(`thumbs/${p.id}.jpg`, p.thumb); data.photos.push(strip(p, ['blob', 'thumb', 'num'])); }
+    for (const p of photos) { busy(`Packing photo ${++k} of ${photos.length}`); await add(`photos/${p.id}.jpg`, await photoBlob(p), 'photos'); await add(`thumbs/${p.id}.jpg`, p.thumb); data.photos.push(strip(p, ['blob', 'thumb', 'num', '_lazy', '_img'])); }
     zip.file('job.json', JSON.stringify(data));
     const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'STORE' }, m => busy(`Packing ${Math.round(m.percent)}%`));
     done();
@@ -1237,13 +1252,14 @@ async function exportJob(kind) {
     if (kind === 'photos') info = `<p>${photos.length} photos. Send to <b>${E(P.leadName || 'the job lead')}</b>${P.leadEmail ? ` <button class="btn sm" data-copy="${E(P.leadEmail)}">Copy ${E(P.leadEmail)}</button>` : ''}${P.folder ? `<br>or save into the job folder: <a href="${E(P.folder)}" target="_blank" rel="noopener">open folder</a>` : ''}</p>`;
     const lostTxt = [lost.photos && `${lost.photos} photo${lost.photos > 1 ? 's' : ''}`, lost.plans && `${lost.plans} plan image${lost.plans > 1 ? 's' : ''}`, lost.sources && `${lost.sources} original plan PDF${lost.sources > 1 ? 's' : ''}`].filter(Boolean).join(', ');
     if (lostTxt) info += `<p class="muted"><b>Note:</b> this phone could no longer read ${lostTxt}, so ${lost.photos + lost.plans + lost.sources > 1 ? 'they are' : 'it is'} not in the file. Everything else is.${lost.sources && !lost.photos && !lost.plans ? ' The plans themselves are fine; the original PDF is only needed to re-crop a plan.' : ''}</p>`;
-    if (kind === 'setup') info += `<p class="muted">Send this to each person on the team. They open the app, tap <b>Open job file</b> and choose it. Their levels are assigned in the file.</p>`;
+    if (kind === 'setup') info += `<p class="muted">Send this to each person on the team. They open the app, tap <b>Import file</b> and choose it. Their levels are assigned in the file.</p>`;
     shareFile(blob, name, info);
   } catch (e) { done(); toast('Export failed: ' + e.message, 5000); }
 }
 async function importFile() {
-  const f = await pickFile('.zip,application/zip,application/x-zip-compressed');
+  const f = await pickFile('.zip,application/zip,application/x-zip-compressed,.json,application/json');
   if (!f) return;
+  if (/\.json$/i.test(f.name) || /json/.test(f.type)) return importWording(f);
   busy('Reading file');
   try {
     const zip = await JSZip.loadAsync(f);

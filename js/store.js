@@ -37,7 +37,7 @@ const DB = (() => {
   // iOS can lose Blobs kept in IndexedDB ("The object can not be found here."), so images and PDFs are stored as raw bytes
   // ({ __bytes: ArrayBuffer, type }) and turned back into Blobs when read. Older records that still hold a Blob are read as before.
   async function pack(obj) {
-    const o = { ...obj };
+    const o = { ...obj }; delete o._lazy; delete o._img;
     for (const k of Object.keys(o)) if (o[k] instanceof Blob) o[k] = { __bytes: await o[k].arrayBuffer(), type: o[k].type || '' };
     return o;
   }
@@ -49,7 +49,17 @@ const DB = (() => {
   const unpackAll = a => (a || []).map(unpack);
   return {
     uid: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
-    put: async (s, obj) => { const p = await pack(obj); await tx(s, 'readwrite', os => req(os.put(p))); return obj; },
+    put: async (s, obj) => {
+      const p = await pack(obj);
+      if (obj && obj._lazy && obj.blob == null) { const ex = await tx(s, 'readonly', os => req(os.get(obj.id))); p.blob = ex ? ex.blob : null; }
+      await tx(s, 'readwrite', os => req(os.put(p))); return obj;
+    },
+    // photos for a job without their full-size image (thumbnails only), one record at a time so memory stays low
+    photosLight: (pid) => tx('photos', 'readonly', os => new Promise((res, rej) => {
+      const out = [], c = os.index('projectId').openCursor(pid);
+      c.onsuccess = () => { const cur = c.result; if (!cur) return res(out); const v = cur.value; const o = {}; for (const k of Object.keys(v)) if (k !== 'blob') o[k] = v[k]; o._lazy = true; o._img = v.blob instanceof Blob ? 'blob' : v.blob && v.blob.__bytes ? 'bytes' : 'none'; out.push(unpack(o)); cur.continue(); };
+      c.onerror = () => rej(c.error);
+    })),
     get: (s, id) => tx(s, 'readonly', os => req(os.get(id))).then(unpack),
     del: (s, id) => tx(s, 'readwrite', os => req(os.delete(id))),
     all: (s) => tx(s, 'readonly', os => req(os.getAll())).then(unpackAll),
