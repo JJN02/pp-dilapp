@@ -29,6 +29,7 @@ const Docx = (() => {
   function cell(content, w, o = {}) {
     let tcpr = `<w:tcW w:w="${w}" w:type="dxa"/>`;
     if (o.fill) tcpr += `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>`;
+    if (o.span) tcpr += `<w:gridSpan w:val="${o.span}"/>`;
     if (o.vAlign) tcpr += `<w:vAlign w:val="${o.vAlign}"/>`;
     return `<w:tc><w:tcPr>${tcpr}</w:tcPr>${content || '<w:p/>'}</w:tc>`;
   }
@@ -40,6 +41,7 @@ const Docx = (() => {
     let x = `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${tw}" w:type="dxa"/>${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
     rows.forEach((r, i) => {
       const hdr = o.header && i === 0;
+      if (r && r.spanRow) { x += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(r.xml, tw, { span: widths.length })}</w:tr>`; return; }
       x += `<w:tr><w:trPr><w:cantSplit/>${hdr ? '<w:tblHeader/>' : ''}</w:trPr>${r.map((c, j) => hdr
         ? cell(para(run(c), { style: 'TableTitle0' }), widths[j], { fill: '005DAA' })
         : (c && typeof c === 'object') ? cell(c.xml || para(run(c.text, { size: 9, bold: c.bold, color: c.color }), { spacing: [20, 20], align: c.align || 'left' }), widths[j], { vAlign: o.vAlign, fill: c.fill })
@@ -185,9 +187,9 @@ const Docx = (() => {
     for (const l of levels) {
       const lp = photosAll.filter(p => p.levelId === l.id);
       if (!lp.length) continue;
-      rec += para(run(`${building.name} - ${l.name}`, { bold: true, color: '005DAA', size: 11 }), { keepNext: true, pageBreakBefore: !first, spacing: [0, 200] });
+      rec += first ? '' : para('', { pageBreakBefore: true, spacing: [0, 0], size: 2 });
       first = false;
-      const rows = [];
+      const rows = [{ spanRow: true, xml: para(run(`${building.name} - ${l.name}`, { bold: true, color: '005DAA', size: 11 }), { keepNext: true, spacing: [0, 200] }) }];
       for (let i = 0; i < lp.length; i += perRow) {
         const row = [];
         for (let j = 0; j < perRow; j++) {
