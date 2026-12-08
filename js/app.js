@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v27 (9 Dec 2026)';
+const APP_VERSION = 'v28 (9 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -292,13 +292,18 @@ async function renderCapture() {
   main.innerHTML = `<div id="cap">
     <div class="sel"><select id="selB">${j.buildings.map(b => `<option value="${b.id}" ${b.id === S.capB ? 'selected' : ''}>${E(b.name)}</option>`).join('')}</select>
       <select id="selL">${lv.map(l => `<option value="${l.id}" ${l.id === S.capL ? 'selected' : ''}>${E(l.name)}${l.assignee ? ' · ' + E(l.assignee) : ''}${l.assignee && l.assignee === mine ? ' (you)' : ''}</option>`).join('')}</select><button class="btn sm" id="lvMore" aria-label="Level options">⋯</button></div>
+    ${level && level.assignee && mine && level.assignee !== mine ? `<div class="warnbox" style="margin:4px 8px;padding:6px 10px;font-size:13px">${E(level.name)} is assigned to <b>${E(level.assignee)}</b>. Photos you take here are still saved as yours.</div>` : ''}
     <div id="capView" style="flex:1;position:relative">${plan ? '' : `<div class="empty">No plan for this level yet.<br><br><button class="btn pri" id="setPlan">Add plan (photo of evacuation diagram, PDF, image or grid)</button><br><br><span class="muted">You can still take photos now and place them later.</span></div>`}</div>
     <div class="bar"><button class="round ${C.want ? "on" : ""}" id="cmp" aria-label="Compass"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></button>
       <div class="compassread" id="compassRead">${S.manualDir != null ? 'manual' : C.want ? '…' : 'compass off'}</div>
       <button class="shoot" id="shoot"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Photo ${nextNum()}</button>
       <button class="round" id="calib" aria-label="Calibrate compass" title="Compass correction"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>`;
   $('#selB').onchange = e => { S.capB = e.target.value; S.capL = null; S.cur = null; S.manualDir = null; render(); };
-  $('#selL').onchange = e => { S.capL = e.target.value; S.cur = null; S.manualDir = null; render(); };
+  $('#selL').onchange = async e => {
+    const l = lById(e.target.value);
+    if (l && l.assignee && mine && l.assignee !== mine && !(await ask(`${l.name} is assigned to ${l.assignee}. Take photos on this level anyway?`, 'Yes, use this level'))) { e.target.value = S.capL; return; }
+    S.capL = e.target.value; S.cur = null; S.manualDir = null; render();
+  };
   if ($('#setPlan')) $('#setPlan').onclick = () => planWizard(level);
   $('#lvMore').onclick = () => quickLevelSheet(level);
   $('#cmp').onclick = async () => { if (C.want) { C.want = false; stopCompass(); C.mag = null; clearTimeout(C.idle); } else { S.manualDir = null; C.want = await startCompass(); compassIdle(); } render(); };
