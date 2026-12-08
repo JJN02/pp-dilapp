@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v21 (8 Dec 2026)';
+const APP_VERSION = 'v22 (8 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -483,7 +483,8 @@ function photoSheet(p, isNew) {
       <div class="row" style="margin:8px 0"><button class="btn sm grow" data-a="retake">Retake photo</button>${!isNew ? '<button class="btn sm grow" data-a="move">Move on plan</button>' : ''}</div>
       <button class="mic" id="mic" type="button">${SR ? '● Tap to talk' : 'Voice: tap the text box and use the keyboard microphone'}</button><div style="text-align:right;margin-top:2px"><a href="#" class="muted" style="font-size:11px" data-a="vlog">voice log</a></div>
       <div class="row" style="margin-top:6px"><button class="btn sm" data-a="clear">Clear and re-record</button><button class="btn sm" data-a="polish">${Wording.enabled() ? 'Rewrite in report language' : 'Tidy wording'}</button><button class="btn sm" data-a="undo" ${p.raw ? '' : 'hidden'}>Show what I said</button></div>
-      <label class="f">Description (goes under the photo in the report)</label><textarea id="desc" rows="4" placeholder="e.g. Hairline crack approx. 0.2 mm wide, 1.5 m long, in north boundary wall near grid 3">${E(p.description)}</textarea>
+      <label class="f">Description (schedule of photographs)</label><textarea id="desc" rows="4" placeholder="e.g. Hairline crack approx. 0.2 mm wide, 1.5 m long, in north boundary wall near grid 3">${E(p.description)}</textarea>
+      <label class="f">Short caption under the photo (optional, blank uses the description)</label><input type="text" id="cap" value="${E(p.caption || '')}" placeholder="e.g. Ceiling crack, Bedroom 1">
       <label class="f">Element</label><div class="row" id="els">${chips(Report.ELEMENTS, p.element, 'el')}</div>
       <label class="f">Condition</label><div class="row" id="cds">${chips(Report.CONDITIONS, p.condition, 'cd')}</div>
       <label class="f" style="margin-top:12px"><input type="checkbox" id="inc" ${p.include !== false ? 'checked' : ''}> Include in report</label>
@@ -495,7 +496,7 @@ function photoSheet(p, isNew) {
   s.querySelector('[data-a=cancel]').onclick = async () => {
     if (isNew) { if (!(await ask('Discard this photo?', 'Discard', true))) return; return s.close(); }
     if (REC) { try { REC.stop(); } catch (x) {} }
-    if (ta.value.trim() !== (p.description || '') || $('#inc', s).checked !== (p.include !== false)) { p.description = ta.value.trim(); p.include = $('#inc', s).checked; await save('photos', p); toast(`Photo ${p.num} updated`); }
+    if (ta.value.trim() !== (p.description || '') || $('#cap', s).value.trim() !== (p.caption || '') || $('#inc', s).checked !== (p.include !== false)) { p.description = ta.value.trim(); p.caption = $('#cap', s).value.trim(); p.include = $('#inc', s).checked; await save('photos', p); toast(`Photo ${p.num} updated`); }
     s.close(); if (S.tab === 'photos') render();
   };
   s.querySelector('[data-a=retake]').onclick = async () => {
@@ -624,7 +625,7 @@ function photoSheet(p, isNew) {
     const lg = s.querySelector('[data-a=vlog]'); if (lg) lg.onclick = () => voiceLogSheet();
   } else mic.onclick = () => ta.focus();
   s.querySelector('[data-a=save]').onclick = async () => {
-    p.description = ta.value.trim(); p.include = $('#inc', s).checked;
+    p.description = ta.value.trim(); p.caption = $('#cap', s).value.trim(); p.include = $('#inc', s).checked;
     if (isNew) J().photos.push(p);
     await save('photos', p); number(); DB.persist();
     s.close(); toast(`Photo ${p.num} saved`); if (S.tab === 'capture') render(); else render();
@@ -1122,14 +1123,14 @@ function exportWording(b) {
   const data = {
     app: 'pp-dilapp-wording', version: 1, projectId: P.id, buildingId: b.id, building: b.name, address: b.address || P.address || '', client: P.client || '', site: P.site || '',
     inspectionDate: P.inspectionDate || '', reportType: P.reportType || '', exportedAt: now(),
-    instructions: 'Polish every "description" and the section texts into concise, factual, third-person Australian engineering language in one consistent voice. Keep facts, photo numbers and ids unchanged. Building description: write it from building_facts and what the photos in the Word draft show (form, storeys, wall, roof and floor construction, finishes, setting), not generic text, and do not repeat the address. Observations: open with a short summary of the overall findings, then one paragraph per area summarising the defects with photo numbers in brackets. Conclusions: specific to what was found (main defect types, typical crack widths, any moderate or significant items and the photos that show them), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
+    instructions: 'Concise, factual, third-person Australian engineering language in one consistent voice. Less is more: cover the key points only and never repeat what the schedule of photographs already records. Keep facts, photo numbers and ids unchanged. Photo "description" (schedule of photographs): one or two brief sentences giving the element, location and defect with its extent (e.g. crack width and length). Photo "caption" (under the photo): a concise subject label of about 3 to 8 words, e.g. "Ceiling crack, Bedroom 1"; never the condition rating, direction of view or level, which already print under each photo. Building description: two or three short sentences from building_facts and what the photos in the Word draft show (form, storeys, main construction, setting); no address repeat, no photo-by-photo detail. Observations: brief, a short overall summary then at most a sentence or two per area on the main defect types and any notable items, with photo numbers in brackets; do not list every photo. Conclusions: brief and specific to what was found (main defect types, typical crack widths, any moderate or significant items), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
     building_facts: { storeys: b.storeys || '', age: b.age || '', construction: b.construction || '', weather: P.weather || '' },
     sections: {
       intro: Report.fill(b.intro || P.intro || Report.DEFAULTS.intro, T), description: b.description || Report.fill(Report.DEFAULTS.description, T),
       observations: b.observations || Report.autoObservations(b, levelsOf(b.id), j.photos.filter(p => p.buildingId === b.id && p.include !== false).sort((x, y) => x.num - y.num)),
       conclusions: b.conclusions || Report.fill(Report.DEFAULTS.conclusions, T)
     },
-    photos: j.photos.filter(p => p.buildingId === b.id).sort((x, y) => x.num - y.num).map(p => ({ id: p.id, photo: p.num, level: (lById(p.levelId) || {}).name, element: p.element || '', condition: p.condition || '', include: p.include !== false, inspector: p.inspector || '', as_dictated: p.raw || p.description || '', description: p.description || '' }))
+    photos: j.photos.filter(p => p.buildingId === b.id).sort((x, y) => x.num - y.num).map(p => ({ id: p.id, photo: p.num, level: (lById(p.levelId) || {}).name, element: p.element || '', condition: p.condition || '', include: p.include !== false, inspector: p.inspector || '', as_dictated: p.raw || p.description || '', description: p.description || '', caption: p.caption || '' }))
   };
   shareFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), fname(`${b.name} - wording ${todayISO()}.json`), '<p class="muted">Upload this to Claude in your project with "polish the wording", then import the file Claude gives back.</p>');
 }
@@ -1148,6 +1149,7 @@ async function importWording() {
       const p = J().photos.find(q => q.id === x.id); if (!p) continue;
       let ch = false;
       if (typeof x.description === 'string' && x.description.trim() && x.description.trim() !== p.description) { if (!p.raw) p.raw = p.description; p.description = x.description.trim(); ch = true; }
+      if (typeof x.caption === 'string' && x.caption.trim() !== (p.caption || '')) { p.caption = x.caption.trim(); ch = true; }
       if (typeof x.include === 'boolean' && x.include !== (p.include !== false)) { p.include = x.include; ch = true; }
       if (ch) { await save('photos', p); n++; }
     }

@@ -200,7 +200,7 @@ const Docx = (() => {
             im = para(pkg.image(new Uint8Array(await p.blob.arrayBuffer()), 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] });
           }
           const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
-          const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run(p.description ? `: ${p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })
+          const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run((p.caption || p.description) ? `: ${p.caption || p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })
             + para(run(meta, { size: 7.5, color: '6D7278' }), { spacing: [0, 240], align: 'center' });
           row.push(im + cap);
         }
