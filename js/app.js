@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v30 (9 Dec 2026)';
+const APP_VERSION = 'v31 (9 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -509,7 +509,7 @@ async function photoSheet(p, isNew) {
       <label class="f">Condition</label><div class="row" id="cds">${chips(Report.CONDITIONS, p.condition, 'cd')}</div>
       <label class="f" style="margin-top:12px"><input type="checkbox" id="inc" ${p.include !== false ? 'checked' : ''}> Include in report</label>
       ${!isNew ? `<p class="muted">Taken ${new Date(p.takenAt).toLocaleString('en-AU')} by ${E(p.inspector || 'unknown')}${p.heading != null ? ` · facing ${Math.round(p.heading)}° (${Maps.compassName(p.heading)})` : ''}</p><button class="btn red sm" data-a="del">Delete photo</button>` : ''}
-    </div>`, { full: true, onClose: () => URL.revokeObjectURL(url) });
+    </div>`, { full: true, onClose: () => { if (full) URL.revokeObjectURL(url); } });
   const ta = $('#desc', s);
   $$('[data-el]', s).forEach(x => x.onclick = () => { p.element = p.element === x.dataset.el ? '' : x.dataset.el; $$('[data-el]', s).forEach(y => y.classList.toggle('pri', y.dataset.el === p.element)); });
   $$('[data-cd]', s).forEach(x => x.onclick = () => { p.condition = p.condition === x.dataset.cd ? '' : x.dataset.cd; $$('[data-cd]', s).forEach(y => y.classList.toggle('pri', y.dataset.cd === p.condition)); });
@@ -1010,16 +1010,14 @@ function homography(from, to) {
 }
 
 /* ---------- photos tab ---------- */
-let thumbUrls = [];
 function renderPhotos() {
-  thumbUrls.forEach(u => URL.revokeObjectURL(u)); thumbUrls = [];
   const j = J();
   S.repB = S.repB && bById(S.repB) ? S.repB : (j.buildings[0] || {}).id;
   const ps = j.photos.filter(p => p.buildingId === S.repB).sort((a, b) => a.num - b.num);
   const mine = me();
   main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><select id="pb" class="grow">${j.buildings.map(b => `<option value="${b.id}" ${b.id === S.repB ? 'selected' : ''}>${E(b.name)} (${j.photos.filter(p => p.buildingId === b.id).length})</option>`).join('')}</select></div>
     ${Wording.enabled() && ps.length ? '<button class="btn block" style="margin-bottom:10px" id="harm">Make all descriptions read in one voice</button>' : ''}
-    ${levelsOf(S.repB).map(l => { const lp = ps.filter(p => p.levelId === l.id); if (!lp.length) return ''; return `<h3 style="margin:14px 0 8px">${E(l.name)} <span class="muted">${lp.length}</span></h3><div class="thumbs">${lp.map(p => { const u = thumbURL(p); thumbUrls.push(u); return `<button class="thumb" data-p="${p.id}"><img src="${u}" alt="" loading="lazy" onerror="window.ppFixThumb && ppFixThumb('${p.id}')"><div><b>${p.num}</b> ${E((p.description || 'No description').slice(0, 70))}${p.u == null ? ' <span class="pill warn">no position</span>' : ''}${p.include === false ? ' <span class="pill warn">excluded</span>' : ''}${p.inspector && p.inspector !== mine ? ` <span class="muted">· ${E(p.inspector)}</span>` : ''}</div></button>`; }).join('')}</div>`; }).join('') || '<div class="empty">No photos for this building yet.</div>'}</div>`;
+    ${levelsOf(S.repB).map(l => { const lp = ps.filter(p => p.levelId === l.id); if (!lp.length) return ''; return `<h3 style="margin:14px 0 8px">${E(l.name)} <span class="muted">${lp.length}</span></h3><div class="thumbs">${lp.map(p => { const u = thumbURL(p); return `<button class="thumb" data-p="${p.id}"><img src="${u}" alt="" loading="lazy" onerror="window.ppFixThumb && ppFixThumb('${p.id}')"><div><b>${p.num}</b> ${E((p.description || 'No description').slice(0, 70))}${p.u == null ? ' <span class="pill warn">no position</span>' : ''}${p.include === false ? ' <span class="pill warn">excluded</span>' : ''}${p.inspector && p.inspector !== mine ? ` <span class="muted">· ${E(p.inspector)}</span>` : ''}</div></button>`; }).join('')}</div>`; }).join('') || '<div class="empty">No photos for this building yet.</div>'}</div>`;
   $('#pb').onchange = e => { S.repB = e.target.value; render(); };
   $$('[data-p]', main).forEach(b => b.onclick = () => photoSheet(j.photos.find(p => p.id === b.dataset.p), false));
   const hb = $('#harm'); if (hb) hb.onclick = async () => {
