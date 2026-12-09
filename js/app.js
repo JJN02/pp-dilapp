@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v29 (9 Dec 2026)';
+const APP_VERSION = 'v30 (9 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1019,7 +1019,7 @@ function renderPhotos() {
   const mine = me();
   main.innerHTML = `<div class="pad"><div class="row" style="margin-bottom:10px"><select id="pb" class="grow">${j.buildings.map(b => `<option value="${b.id}" ${b.id === S.repB ? 'selected' : ''}>${E(b.name)} (${j.photos.filter(p => p.buildingId === b.id).length})</option>`).join('')}</select></div>
     ${Wording.enabled() && ps.length ? '<button class="btn block" style="margin-bottom:10px" id="harm">Make all descriptions read in one voice</button>' : ''}
-    ${levelsOf(S.repB).map(l => { const lp = ps.filter(p => p.levelId === l.id); if (!lp.length) return ''; return `<h3 style="margin:14px 0 8px">${E(l.name)} <span class="muted">${lp.length}</span></h3><div class="thumbs">${lp.map(p => { const u = thumbURL(p); thumbUrls.push(u); return `<button class="thumb" data-p="${p.id}"><img src="${u}" alt="" loading="lazy"><div><b>${p.num}</b> ${E((p.description || 'No description').slice(0, 70))}${p.u == null ? ' <span class="pill warn">no position</span>' : ''}${p.include === false ? ' <span class="pill warn">excluded</span>' : ''}${p.inspector && p.inspector !== mine ? ` <span class="muted">· ${E(p.inspector)}</span>` : ''}</div></button>`; }).join('')}</div>`; }).join('') || '<div class="empty">No photos for this building yet.</div>'}</div>`;
+    ${levelsOf(S.repB).map(l => { const lp = ps.filter(p => p.levelId === l.id); if (!lp.length) return ''; return `<h3 style="margin:14px 0 8px">${E(l.name)} <span class="muted">${lp.length}</span></h3><div class="thumbs">${lp.map(p => { const u = thumbURL(p); thumbUrls.push(u); return `<button class="thumb" data-p="${p.id}"><img src="${u}" alt="" loading="lazy" onerror="window.ppFixThumb && ppFixThumb('${p.id}')"><div><b>${p.num}</b> ${E((p.description || 'No description').slice(0, 70))}${p.u == null ? ' <span class="pill warn">no position</span>' : ''}${p.include === false ? ' <span class="pill warn">excluded</span>' : ''}${p.inspector && p.inspector !== mine ? ` <span class="muted">· ${E(p.inspector)}</span>` : ''}</div></button>`; }).join('')}</div>`; }).join('') || '<div class="empty">No photos for this building yet.</div>'}</div>`;
   $('#pb').onchange = e => { S.repB = e.target.value; render(); };
   $$('[data-p]', main).forEach(b => b.onclick = () => photoSheet(j.photos.find(p => p.id === b.dataset.p), false));
   const hb = $('#harm'); if (hb) hb.onclick = async () => {
@@ -1196,8 +1196,23 @@ async function exportCheck(b, what) {
 }
 // when the app opens: flag unreadable photos or plans in the open job (once per job per session)
 const CHECKED = new Set();
+// rebuild a photo's small preview from its full image (old previews could be lost by iOS before v25)
+async function fixThumb(p) {
+  try { const full = await photoBlob(p); if (!full) return false; const th = await downscale(full, 360, 0.7); p.thumb = th.blob; await DB.put('photos', p); return true; } catch (e) { return false; }
+}
+window.ppFixThumb = async id => { const p = J() && J().photos.find(x => x.id === id); if (!p || p._fixing) return; p._fixing = true; if (await fixThumb(p)) render(); };
+// previews that cannot be read are rebuilt, and full images still kept the old way are moved to the safe form
+async function repairPreviews(j) {
+  let n = 0;
+  for (const p of j.photos) {
+    if (p._img === 'blob') { try { const r = await DB.get('photos', p.id); if (r && await readable(r.blob)) { await DB.put('photos', r); p._img = 'bytes'; } } catch (e) {} }
+    if (!(await readable(p.thumb)) && await fixThumb(p)) n++;
+  }
+  return n;
+}
 async function openCheck() {
   const j = J(); if (!j || CHECKED.has(S.pid)) return; CHECKED.add(S.pid);
+  if (await repairPreviews(j)) render();
   const h = await healthCheck(j);
   if (h.photos.length || h.plans.length) await ask(`Check this job: this phone can no longer read ${[h.photos.length && `${h.photos.length} photo${h.photos.length > 1 ? 's' : ''} (${h.photos.slice(0, 12).map(p => p.num).join(', ')}${h.photos.length > 12 ? '…' : ''})`, h.plans.length && `${h.plans.length} plan${h.plans.length > 1 ? 's' : ''}`].filter(Boolean).join(' and ')}. They show as a blank or "?". ${RESTORE_TIP}`, 'OK');
 }

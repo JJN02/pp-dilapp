@@ -37,7 +37,7 @@ const DB = (() => {
   // iOS can lose Blobs kept in IndexedDB ("The object can not be found here."), so images and PDFs are stored as raw bytes
   // ({ __bytes: ArrayBuffer, type }) and turned back into Blobs when read. Older records that still hold a Blob are read as before.
   async function pack(obj) {
-    const o = { ...obj }; delete o._lazy; delete o._img;
+    const o = { ...obj }; for (const k of Object.keys(o)) if (k[0] === '_') delete o[k]; // _lazy, _img, _fixing are session-only
     for (const k of Object.keys(o)) if (o[k] instanceof Blob) o[k] = { __bytes: await o[k].arrayBuffer(), type: o[k].type || '' };
     return o;
   }
