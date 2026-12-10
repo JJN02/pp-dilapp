@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v31 (9 Dec 2026)';
+const APP_VERSION = 'v32 (10 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -538,7 +538,7 @@ async function photoSheet(p, isNew) {
   };
   s.querySelector('[data-a=polish]').onclick = polish;
   s.querySelector('[data-a=undo]').onclick = () => { if (p.raw) { const cur = ta.value; ta.value = p.raw; p.raw = cur; } };
-  s.querySelector('[data-a=clear]').onclick = () => { ta.value = ''; p.raw = ''; if (SR && VOICE.keyboard()) { vlog('re-record: keyboard dictation'); kbDictate(); } else toast('Cleared. Record again with the voice button.'); };
+  s.querySelector('[data-a=clear]').onclick = async () => { if (ta.value.trim() && !(await ask('Clear this description and record it again? The current text will be lost.', 'Clear and re-record', true))) return; ta.value = ''; p.raw = ''; if (SR && VOICE.keyboard()) { vlog('re-record: keyboard dictation'); kbDictate(); } else toast('Cleared. Record again with the voice button.'); };
   const kbDictate = () => { ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (x) {} ta.scrollIntoView({ block: 'center' }); toast('Tap 🎤 on the keyboard and speak, then tap Done.', 6000); };
   const mic = $('#mic', s);
   if (SR) {
