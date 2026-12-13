@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v32 (10 Dec 2026)';
+const APP_VERSION = 'v33 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -880,6 +880,7 @@ function planWizard(level) {
           for (let t = 0; t < (W.turn || 0); t += 90) W.out = rot90(W.out);
         } else if (W.mode === 'quad') W.out = warp(W.srcCanvas, W.quad);
         else { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); const x0 = Math.min(...xs) * c.width, y0 = Math.min(...ys) * c.height, w = (Math.max(...xs) - Math.min(...xs)) * c.width, h = (Math.max(...ys) - Math.min(...ys)) * c.height; const o = document.createElement('canvas'); o.width = Math.round(w); o.height = Math.round(h); o.getContext('2d').drawImage(c, x0, y0, w, h, 0, 0, o.width, o.height); W.out = o; }
+        W.outBase = W.out; if (W.tilt) W.out = tiltCanvas(W.outBase, W.tilt);
         done(); stepScale();
       } catch (e) { done(); toast('Could not prepare plan: ' + e.message); console.error(e); }
     };
@@ -891,6 +892,11 @@ function planWizard(level) {
       hint: 'Drag the A and B bubbles. The fine line ends (shown magnified while you drag) go on two points a known distance apart, such as door to door or grid lines. Then enter the distance.',
       loupe: true,
       draw: (svg, vv) => {
+        { // faint square grid to judge whether the plan is straight
+          const [x0, y0] = vv.toS(0, 0), [x1, y1] = vv.toS(1, 1), step = Math.max(24, Math.min(x1 - x0, y1 - y0) / 8);
+          for (let x = x0; x <= x1 + 0.5; x += step) svgEl(svg, 'line', { x1: x, y1: y0, x2: x, y2: y1, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
+          for (let y = y0; y <= y1 + 0.5; y += step) svgEl(svg, 'line', { x1: x0, y1: y, x2: x1, y2: y, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
+        }
         const [ax, ay] = vv.toS(...W.a), [bx, by] = vv.toS(...W.b), OFF = 46;
         svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: '#fff', 'stroke-width': 4, opacity: 0.7 });
         svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: RED, 'stroke-width': 1.5 });
@@ -907,9 +913,12 @@ function planWizard(level) {
       onHandleMove: (i, u, w) => { if (i === 0) W.a = [u, w]; else W.b = [u, w]; }
     });
     v.setImage(o, o.width, o.height);
-    foot.innerHTML = `<label class="muted">A–B distance (m)</label><input type="number" id="dist" step="0.01" inputmode="decimal" style="width:100px" value="${W.dist || ''}">
+    const tb = d => `<button class="btn sm" data-tilt="${d}">${d > 0 ? '+' : '−'}${Math.abs(d)}</button>`;
+    foot.innerHTML = `<div class="row" style="width:100%;gap:4px;align-items:center;flex-wrap:wrap"><span class="muted">Straighten</span>${[-10, -5, -1].map(tb).join('')}<b style="min-width:44px;text-align:center">${(W.tilt || 0) > 0 ? '+' : ''}${W.tilt || 0}°</b>${[1, 5, 10].map(tb).join('')}${W.tilt ? '<button class="btn sm" data-tilt="0">Reset</button>' : ''}</div>
+      <label class="muted">A–B distance (m)</label><input type="number" id="dist" step="0.01" inputmode="decimal" style="width:100px" value="${W.dist || ''}">
       ${W.kind === 'pdf' ? `<label class="muted">or drawing scale 1:</label><input type="number" id="dscale" style="width:80px" placeholder="200" inputmode="numeric">` : ''}
       <span class="grow"></span><button class="btn sm" data-a="skip">Skip</button><button class="btn pri" data-a="next">Next</button>`;
+    $$('[data-tilt]', foot).forEach(bt => bt.onclick = () => { const d = +bt.dataset.tilt; W.tilt = d === 0 ? 0 : Math.max(-45, Math.min(45, (W.tilt || 0) + d)); W.out = W.tilt ? tiltCanvas(W.outBase || W.out, W.tilt) : (W.outBase || W.out); stepScale(); });
     foot.querySelector('[data-a=skip]').onclick = () => { W.scale = null; stepNorth(); };
     foot.querySelector('[data-a=next]').onclick = () => {
       const ds = $('#dscale', s) && +$('#dscale', s).value, dist = +$('#dist', s).value;
@@ -949,6 +958,7 @@ function planWizard(level) {
     busy('Saving plan');
     const blob = await canvasBlob(W.out, 'image/jpeg', 0.88);
     const plan = { id: DB.uid(), projectId: S.pid, name: `${bById(level.buildingId).name} ${level.name}`, kind: W.kind === 'pdf' ? 'pdf' : W.kind, raster: blob, w: W.out.width, h: W.out.height, scale: W.scale || null, north: W.north || 0, rv: Date.now() };
+    if (W.tilt) plan.tilt = W.tilt;
     if (W.kind === 'pdf') Object.assign(plan, { sourceId: W.pdf.src.id, pageIndex: W.pdf.page - 1, view: W.view, crop: W.crop, rot: W.rot, turn: W.turn || 0 });
     await save('plans', plan); J().plans.push(plan);
     for (const p of J().photos.filter(p => p.levelId === level.id && (!p.planId || p.planId === level.planId))) { p.planId = plan.id; await save('photos', p); }
@@ -976,6 +986,13 @@ function planWizard(level) {
   stepSource();
 }
 // rotate a canvas 90 degrees clockwise
+// turn a plan by a few degrees (positive = clockwise); the canvas grows to fit and the corners are white
+function tiltCanvas(src, deg) {
+  if (!deg) return src;
+  const a = deg * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a));
+  const o = document.createElement('canvas'); o.width = Math.round(src.width * c + src.height * sn); o.height = Math.round(src.width * sn + src.height * c);
+  const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.translate(o.width / 2, o.height / 2); x.rotate(a); x.drawImage(src, -src.width / 2, -src.height / 2); return o;
+}
 function rot90(src) {
   const o = document.createElement('canvas'); o.width = src.height; o.height = src.width;
   const x = o.getContext('2d'); x.translate(o.width, 0); x.rotate(Math.PI / 2); x.drawImage(src, 0, 0); return o;
