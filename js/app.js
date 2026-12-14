@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v43 (14 Dec 2026)';
+const APP_VERSION = 'v44 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1348,7 +1348,7 @@ function renderReport() {
   }
   $('#bk').onclick = () => exportJob('backup');
   $('#wx').onclick = async () => { if (b && await exportCheck(b, 'wording file')) exportWording(b); };
-  $('#wi').onclick = importWording;
+  $('#wi').onclick = () => importWording(); // not the click event: importWording(file) would treat it as the file
   $('#delJob').onclick = async () => {
     const n = J().photos.length;
     if (!(await ask(`Delete "${P.name}" and its ${n} photo${n === 1 ? '' : 's'} from this phone? This cannot be undone. Only do this once your photos have been sent to the job lead (or you are the lead and have saved a full backup and the reports).`, 'Delete', true))) return;
