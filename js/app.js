@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v39 (14 Dec 2026)';
+const APP_VERSION = 'v40 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -687,7 +687,7 @@ function renderPlans() {
       <div class="muted">${E(b.address || '')}</div>
       <div class="list">${levelsOf(b.id).map(l => { const pl = planOf(l); const n = j.photos.filter(p => p.levelId === l.id).length; return `<div class="it"${l.noReport ? ' style="opacity:.55"' : ''}><label title="Include this level and its photos in the report" style="display:flex;flex-direction:column;align-items:center;font-size:10px;color:#667;margin-right:4px;opacity:1"><input type="checkbox" data-inr="${l.id}" ${l.noReport ? '' : 'checked'} style="width:20px;height:20px;margin:0">In report</label><div class="grow"><b>${E(l.name)}</b> <span class="muted">${n} photo${n === 1 ? '' : 's'}</span>${l.noReport ? ' <span class="pill warn">not in report</span>' : ''}<div class="row" style="gap:4px;margin-top:3px">${pl ? `<span class="pill ok">plan</span>${pl.scale ? '<span class="pill ok">scaled</span>' : '<span class="pill warn">no scale</span>'}${pl.shared ? '<span class="pill">typical</span>' : ''}` : '<span class="pill warn">no plan</span>'}${l.assignee ? `<span class="pill">${E(l.assignee)}</span>` : ''}</div></div>
         <button class="btn sm" data-pl="${l.id}">Plan</button><button class="btn sm" data-el="${l.id}">⋯</button></div>`; }).join('') || '<div class="muted" style="padding:8px 0">No levels yet.</div>'}</div>
-      <div class="row" style="margin-top:8px"><button class="btn sm" data-al="${b.id}">Add levels</button><button class="btn sm" data-asg="${b.id}">Assign levels to people</button></div></div>`).join('')}
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-al="${b.id}">Add levels</button><button class="btn sm" data-asg="${b.id}">Assign levels to people</button>${levelsOf(b.id).filter(l => l.planId).length > 1 ? `<button class="btn sm" data-lun="${b.id}">Line up north on all levels</button>` : ''}</div></div>`).join('')}
     <button class="btn pri block" data-a="addB">Add building</button>
     <p class="muted" style="margin-top:14px">For each level, add a plan before going on site, or take a photo of the fire evacuation diagram when you arrive on that level and scale it there. A typical floor plan can be reused for other levels.</p></div>`;
   main.querySelector('[data-a=addB]').onclick = () => buildingSheet();
@@ -698,6 +698,7 @@ function renderPlans() {
   $$('[data-eb]', main).forEach(x => x.onclick = () => buildingSheet(bById(x.dataset.eb)));
   $$('[data-al]', main).forEach(x => x.onclick = () => addLevelsSheet(bById(x.dataset.al)));
   $$('[data-asg]', main).forEach(x => x.onclick = () => assignSheet(bById(x.dataset.asg)));
+  $$('[data-lun]', main).forEach(x => x.onclick = async () => { const b = bById(x.dataset.lun); if (await ask(`Turn the plans of ${b.name} by quarter turns so north points the same way on every level? Photos, arrows and detail boxes turn with each plan.`, 'Line up north')) lineUpNorth(b); });
   $$('[data-pl]', main).forEach(x => x.onclick = () => planWizard(lById(x.dataset.pl)));
   $$('[data-el]', main).forEach(x => x.onclick = () => levelSheet(lById(x.dataset.el)));
   $$('[data-inr]', main).forEach(x => x.onchange = async () => {
@@ -776,6 +777,7 @@ function levelSheet(l) {
   const others = J().levels.filter(x => x.buildingId === l.buildingId && x.id !== l.id);
   const s = sheet(`<h2>${E(l.name)}</h2><label class="f">Level name</label><input type="text" id="ln" value="${E(l.name)}">
     ${l.planId ? `<label class="f">Use this level's plan as the typical plan for:</label><div class="list">${others.map(o => `<label class="it"><input type="checkbox" data-o="${o.id}" ${o.planId === l.planId ? 'checked' : ''}> ${E(o.name)}</label>`).join('')}</div>` : ''}
+    ${l.planId ? `<label class="f" style="margin-top:12px">Saved plan</label><div class="row" style="gap:6px"><button class="btn sm" data-turn="3">⟲ 90°</button><button class="btn sm" data-turn="1">⟳ 90°</button><button class="btn sm grow" data-a="north">Set north</button></div><p class="muted" style="font-size:13px;margin:4px 0 0">Turning moves the photos, arrows and detail boxes with the plan${J().levels.filter(x => x.planId === l.planId).length > 1 ? ' (this plan is shared, so every level using it turns)' : ''}.</p>` : ''}
     ${l.planId ? `<button class="btn block" data-a="det" style="margin-top:12px">Detail areas for the plans PDF${(l.details || []).length ? ` (${l.details.length})` : ''}</button><p class="muted" style="font-size:13px;margin:4px 0 0">Box a busy part of the plan: the PDF and Word report add a close-up sheet of it at a larger scale.</p>` : ''}
     <div class="row" style="margin-top:12px"><button class="btn red" data-a="del">Delete level</button><button class="btn" data-a="up">Move up</button><button class="btn pri grow" data-a="ok">Save</button></div>`);
   s.querySelector('[data-a=ok]').onclick = async () => {
@@ -785,6 +787,8 @@ function levelSheet(l) {
     s.close(); render();
   };
   const det = s.querySelector('[data-a=det]'); if (det) det.onclick = () => { s.close(); detailSheet(l); };
+  $$('[data-turn]', s).forEach(b => b.onclick = async () => { busy('Turning plan'); try { await turnPlan(planOf(l), +b.dataset.turn); done(); toast('Plan turned'); } catch (e) { done(); toast('Could not turn the plan: ' + e.message); } });
+  const nb = s.querySelector('[data-a=north]'); if (nb) nb.onclick = () => { s.close(); northSheet(planOf(l), l); };
   s.querySelector('[data-a=up]').onclick = async () => { const lv = levelsOf(l.buildingId); const i = lv.findIndex(x => x.id === l.id); if (i > 0) { const o = lv[i - 1]; [o.order, l.order] = [l.order, o.order]; await save('levels', o); await save('levels', l); J().levels.sort((a, b) => a.order - b.order); number(); } s.close(); render(); };
   s.querySelector('[data-a=del]').onclick = async () => {
     const n = J().photos.filter(p => p.levelId === l.id).length;
@@ -833,6 +837,72 @@ async function detailSheet(l) {
     if (!l.details.length) delete l.details;
     await save('levels', l); v.destroy(); s.close(); render(); toast(D.length ? `${D.length} detail area${D.length > 1 ? 's' : ''} saved` : 'No detail areas');
   };
+}
+
+// turn a saved plan by quarter turns clockwise; everything placed on it turns with it
+function rotCanvas(src, q) {
+  q = ((q % 4) + 4) % 4; if (!q) return src;
+  const o = document.createElement('canvas'); o.width = q % 2 ? src.height : src.width; o.height = q % 2 ? src.width : src.height;
+  const x = o.getContext('2d'); x.translate(o.width / 2, o.height / 2); x.rotate(q * Math.PI / 2); x.drawImage(src, -src.width / 2, -src.height / 2); return o;
+}
+async function turnPlan(plan, q) {
+  q = ((q % 4) + 4) % 4; if (!plan || !q) return;
+  const img = await Maps.raster(plan); if (!img) throw new Error('this device cannot read the plan image');
+  const c = document.createElement('canvas'); c.width = plan.w; c.height = plan.h; c.getContext('2d').drawImage(img, 0, 0, plan.w, plan.h);
+  const out = rotCanvas(c, q);
+  const cw = ([u, v]) => [1 - v, u], T = pt => { for (let i = 0; i < q; i++) pt = cw(pt); return pt; };
+  plan.raster = await canvasBlob(out, 'image/jpeg', 0.9); plan.w = out.width; plan.h = out.height; plan.rv = Date.now();
+  plan.north = Maps.norm((plan.north || 0) + 90 * q);
+  if (plan.kind === 'pdf') plan.turn = ((plan.turn || 0) + 90 * q) % 360; // the PDF sheet then uses the turned image
+  if (plan.gps && plan.gps.u != null) [plan.gps.u, plan.gps.v] = T([plan.gps.u, plan.gps.v]);
+  await save('plans', plan);
+  const j = J();
+  for (const p of j.photos.filter(p => photoPlanId(p, lById(p.levelId)) === plan.id)) {
+    if (p.u != null) [p.u, p.v] = T([p.u, p.v]);
+    if (p.dir != null) p.dir = Maps.norm(p.dir + 90 * q);
+    await save('photos', p);
+  }
+  for (const l of j.levels.filter(l => (l.details || []).some(d => d.planId === plan.id))) {
+    l.details = l.details.map(d => { if (d.planId !== plan.id) return d; const a = T([d.u0, d.v0]), b = T([d.u1, d.v1]); return { ...d, u0: Math.min(a[0], b[0]), u1: Math.max(a[0], b[0]), v0: Math.min(a[1], b[1]), v1: Math.max(a[1], b[1]) }; });
+    await save('levels', l);
+  }
+  render();
+}
+// turn each plan in a building by the quarter turns that bring its north closest to the first plan's north
+async function lineUpNorth(b) {
+  const ids = []; for (const l of levelsOf(b.id)) { if (l.planId && !ids.includes(l.planId)) ids.push(l.planId); for (const p of J().photos.filter(p => p.levelId === l.id && p.planId && !ids.includes(p.planId))) ids.push(p.planId); }
+  const plans = ids.map(id => J().plans.find(p => p.id === id)).filter(Boolean);
+  if (plans.length < 2) return toast('Only one plan in this building');
+  const target = plans[0].north || 0; let n = 0;
+  busy('Lining up north');
+  try { for (const pl of plans.slice(1)) { const q = Math.round(Maps.norm(target - (pl.north || 0)) / 90) % 4; if (q) { await turnPlan(pl, q); n++; } } done(); }
+  catch (e) { done(); return toast('Could not turn a plan: ' + e.message); }
+  const off = plans.map(p => Math.round(Maps.norm((p.north || 0) - target + 180) - 180)).filter(d => Math.abs(d) > 10);
+  toast(n ? `${n} plan${n > 1 ? 's' : ''} turned so north matches ${levelsOf(b.id).find(l => l.planId === plans[0].id)?.name || 'the first level'}${off.length ? '. Some north points still differ by more than 10°: check them with Set north.' : ''}` : 'North already lines up on every plan', 5000);
+  render();
+}
+// change the north point of a saved plan (photo arrows stay where they are on the plan)
+async function northSheet(plan, l) {
+  if (!plan) return;
+  let north = plan.north || 0;
+  const s = sheet(`<div class="shead"><button class="btn sm" data-a="x">Cancel</button><div class="grow" style="text-align:center"><b>North: ${E(l.name)}</b></div><button class="btn sm pri" data-a="ok">Save</button></div><div class="sbody"><div id="nvw" style="flex:1;position:relative"></div></div>
+    <div class="sfoot"><button class="btn sm" data-r="-15">⟲15</button><button class="btn sm" data-r="-1">−1</button><input type="range" id="nr" min="0" max="359" value="${Math.round(north)}" style="flex:1;min-width:120px"><button class="btn sm" data-r="1">+1</button><button class="btn sm" data-r="15">⟳15</button><span id="nv" class="muted">${Math.round(north)}°</span></div>`, { full: true });
+  const img = await Maps.raster(plan);
+  const v = new Viewer($('#nvw', s), {
+    hint: 'Turn the arrow to match north on the drawing.',
+    draw: (svg, vv) => {
+      const r = vv.el.getBoundingClientRect(), cx = r.width / 2, cy = r.height / 2, a = north * Math.PI / 180, L = 70;
+      svgEl(svg, 'circle', { cx, cy, r: L + 10, fill: 'rgba(255,255,255,.7)', stroke: '#333', 'stroke-width': 1.5 });
+      svgEl(svg, 'line', { x1: cx, y1: cy, x2: cx + Math.sin(a) * L, y2: cy - Math.cos(a) * L, stroke: '#111', 'stroke-width': 5, 'stroke-linecap': 'round' });
+      svgEl(svg, 'text', { x: cx + Math.sin(a) * (L + 24), y: cy - Math.cos(a) * (L + 24) + 7, 'text-anchor': 'middle', 'font-size': 22, 'font-weight': 700 }, 'N');
+    }
+  });
+  v.setImage(img, plan.w, plan.h);
+  const set = d => { north = Maps.norm(d); $('#nr', s).value = Math.round(north); $('#nv', s).textContent = Math.round(north) + '°'; v.redraw(); };
+  $('#nr', s).oninput = e => set(+e.target.value);
+  $$('[data-r]', s).forEach(b => b.onclick = () => set(north + +b.dataset.r));
+  $('[data-a=x]', s).onclick = () => { v.destroy(); s.close(); };
+  $('[data-a=ok]', s).onclick = async () => { plan.north = north; await save('plans', plan); v.destroy(); s.close(); render(); toast('North saved'); };
 }
 
 /* ---------- plan wizard ---------- */
