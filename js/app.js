@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v37 (14 Dec 2026)';
+const APP_VERSION = 'v38 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -106,6 +106,9 @@ const fname = s => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g
 const ABBR = { storey: 'St', storeys: 'St', residential: 'Res', residence: 'Res', house: 'Hse', apartment: 'Apt', apartments: 'Apts', building: 'Bldg', buildings: 'Bldgs', commercial: 'Comm', hotel: 'Htl', street: 'St', road: 'Rd', avenue: 'Ave', terrace: 'Tce', north: 'N', south: 'S', east: 'E', west: 'W', 'north-east': 'NE', 'north-west': 'NW', 'south-east': 'SE', 'south-west': 'SW', units: 'Units', carpark: 'Cpk', neighbours: 'Nbrs', the: '', and: '&', of: '' };
 const shortTitle = (t, max = 24) => { let o = String(t || '').split(/\s+/).map(w => { const k = w.toLowerCase().replace(/[(),]/g, ''); return k in ABBR ? ABBR[k] : w.replace(/[(),]/g, ''); }).filter(Boolean).join(' ').replace(/\b(\d+) St\b/g, '$1St'); return o.length > max ? o.slice(0, max).trim() : o; };
 const repAbbr = t => (String(t || 'Building Condition Report').match(/[A-Za-z]+/g) || []).filter(w => !/^(of|and|the)$/i.test(w)).map(w => w[0].toUpperCase()).join('');
+// short address for file names: "165 Leichhardt Street, Spring Hill" -> "165 Leichhardt", "3/62 Astor Tce" -> "3-62 Astor"
+const shortAddr = a => { const t = String(a || '').split(',')[0].replace(/\//g, '-').split(/\s+/).filter(Boolean); const i = t.findIndex(w => /\d/.test(w)); if (i < 0) return ''; const nx = t.slice(i + 1).find(w => !/\d/.test(w)); return [t[i], nx].filter(Boolean).join(' '); };
+const bShort = b => shortAddr(b.address) || b.name;
 const shortName = (P, title, rest) => fname([P.projectNo, shortTitle(title), rest].filter(Boolean).join(' '));
 
 /* ---------- tips: shown until "Got it" on this phone ---------- */
@@ -1213,7 +1216,7 @@ function renderReport() {
       if (miss.length && !(await ask(`${miss.length} photo${miss.length > 1 ? 's are' : ' is'} missing a condition rating, description or element (photo ${miss.slice(0, 12).map(p => p.num).join(', ')}${miss.length > 12 ? '…' : ''}). Those boxes will show "Not rated", "No description recorded." or "General". Make the report anyway?`, 'Make report'))) return;
       await freezeLocked();
       busy('Building Word report');
-      try { const blob = await Docx.build(j, b, { progress: busy, perRow: +P.perRow || 2 }); done(); shareFile(blob, shortName(P, b.name, `${repAbbr(P.reportType)} Rev ${P.rev || 'A'}.docx`)); }
+      try { const blob = await Docx.build(j, b, { progress: busy, perRow: +P.perRow || 2 }); done(); shareFile(blob, shortName(P, bShort(b), `${repAbbr(P.reportType)} Rev ${P.rev || 'A'}.docx`)); }
       catch (e) { done(); console.error(e); toast('Report failed: ' + e.message, 5000); }
     };
     $('#mkPdf').onclick = async () => {
@@ -1222,7 +1225,7 @@ function renderReport() {
       if (!sheets.length) return toast('No levels with a plan and photos yet');
       if (!(await pdfScales(b, sheets))) return;
       busy('Building photo plans');
-      try { const bytes = await Maps.buildPdf(j, sheets, { title: b.name, date: new Date(P.reportDate || Date.now()).toLocaleDateString('en-AU') }); done(); shareFile(new Blob([bytes], { type: 'application/pdf' }), shortName(P, b.name, `Plans Rev ${P.rev || 'A'}.pdf`)); }
+      try { const bytes = await Maps.buildPdf(j, sheets, { title: b.name, date: new Date(P.reportDate || Date.now()).toLocaleDateString('en-AU') }); done(); shareFile(new Blob([bytes], { type: 'application/pdf' }), shortName(P, bShort(b), `Plans Rev ${P.rev || 'A'}.pdf`)); }
       catch (e) { done(); console.error(e); toast('PDF failed: ' + e.message, 5000); }
     };
   }
@@ -1264,7 +1267,7 @@ function exportWording(b) {
     },
     photos: (() => { const off = new Set(j.levels.filter(l => l.noReport).map(l => l.id)); return j.photos.filter(p => p.buildingId === b.id && !off.has(p.levelId)); })().sort((x, y) => x.num - y.num).map(p => ({ id: p.id, photo: p.num, level: (lById(p.levelId) || {}).name, element: p.element || '', condition: p.condition || '', include: p.include !== false, inspector: p.inspector || '', as_dictated: p.raw || p.description || '', description: p.description || '', caption: p.caption || '' }))
   };
-  shareFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), shortName(J().project, b.name, `wording ${todayISO().slice(2).replace(/-/g, '')}.json`), '<p class="muted">Upload this to Claude in your project with "polish the wording", then import the file Claude gives back.</p>');
+  shareFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), shortName(J().project, bShort(b), `wording ${todayISO().slice(2).replace(/-/g, '')}.json`), '<p class="muted">Upload this to Claude in your project with "polish the wording", then import the file Claude gives back.</p>');
 }
 async function importWording(file) {
   const f = file || await pickFile('.json,application/json,text/plain'); if (!f) return;
