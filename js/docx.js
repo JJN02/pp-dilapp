@@ -86,13 +86,14 @@ const Docx = (() => {
       return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}"/><wp:cNvGraphicFramePr><a:graphicFrameLocks xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" noChangeAspect="1"/></wp:cNvGraphicFramePr><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
     }
   }
-  // traffic-light rating for the schedule: Good green, Minor yellow, Moderate amber, Significant red
+  // traffic-light rating for the schedule: Good green, Reasonable pale green, Minor yellow, Moderate amber, Major red
   const RATINGS = [
     { key: 'good', label: 'Good', fill: 'C6E8C2', ink: '1B5E20', action: 'No action required' },
+    { key: 'reasonable', label: 'Reasonable', fill: 'E6F2C8', ink: '3E5A12', action: 'No action required' },
     { key: 'minor', label: 'Minor', fill: 'FFF2A8', ink: '6D5A00', action: 'Monitor' },
     { key: 'moderate', label: 'Moderate', fill: 'FFC98A', ink: '7A3E00', action: 'Action required' },
-    { key: 'significant', label: 'Significant', fill: 'F4A6A6', ink: '8B0000', action: 'Action required' }];
-  function rating(c) { const k = String(c || '').trim().split(/\s+/)[0].toLowerCase(); return RATINGS.find(r => r.key === k) || null; }
+    { key: 'major', label: 'Major', fill: 'F4A6A6', ink: '8B0000', action: 'Action required' }];
+  function rating(c) { let k = String(c || '').trim().split(/\s+/)[0].toLowerCase(); if (k === 'significant') k = 'major'; return RATINGS.find(r => r.key === k) || null; }
   function fitBox(w, h, bw, bh) { const k = Math.min(bw / w, bh / h); return [w * k, h * k]; }
 
   // A3 landscape, no margins, blank header and footer (the sheet carries its own title block and border)
@@ -141,7 +142,7 @@ const Docx = (() => {
           { text: r ? r.action : 'To be rated', align: 'left', color: r ? undefined : '6D7278' }]);
       }
       body += table([780, 1450, 1250, 3975, 1250, 1500], rows, { header: true });
-      body += B('Condition ratings: Good, no action required. Minor, monitor at the next inspection. Moderate and Significant, action required (repair or further investigation).', { italic: true, size: 8 });
+      body += B('Condition ratings: Good and Reasonable, no action required. Minor, monitor at the next inspection. Moderate and Major, action required (repair or further investigation).', { italic: true, size: 8 });
     }
     body += H(1, 'Conclusions') + paras(fill(building.conclusions || project.conclusions || Report.DEFAULTS.conclusions));
     body += B('');
@@ -219,7 +220,7 @@ const Docx = (() => {
             const jb = await reportJpeg(pb);
             im = jb ? para(pkg.image(jb, 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] }) : para(run('[Image not available on this device]', { size: 9, color: 'D62828' }), { align: 'center', keepNext: true, spacing: [600, 600] });
           }
-          const meta = [l.name, p.element, p.condition, p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
+          const meta = [l.name, p.element, String(p.condition || '').replace(/^Significant/i, 'Major'), p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
           const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run((p.caption || p.description) ? `: ${p.caption || p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })
             + para(run(meta, { size: 7.5, color: '6D7278' }), { spacing: [0, 240], align: 'center' });
           row.push(im + cap);

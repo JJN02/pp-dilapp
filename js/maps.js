@@ -284,7 +284,7 @@ const Maps = {
       F(903, 37, P.approved || '', 8, false, 72);
       F(986, 30, `PL-${String(sheetNo).padStart(2, '0')}`, 16, false, 110);
       F(1121, 30, meta.rev || P.rev || 'A', 16, false, 36);
-      F(60, 74, meta.rev || P.rev || 'A', 7, false, 20); F(84, 74, date, 7, false, 46); F(135, 74, meta.revDesc || 'ISSUED WITH CONDITION REPORT', 7, false, 150); F(292, 74, ini(P.author), 7, false, 22);
+      F(60, 74, meta.rev || P.rev || 'A', 7, false, 20); F(84, 74, date, 7, false, 46); F(135, 74, meta.revDesc || 'ISSUED WITH CONDITION REPORT', 7, false, 150); F(292, 74, ini(P.author), 7, false, 22); F(318, 74, ini(P.approved), 7, false, 20);
       F(183, 19.5, new Date().toLocaleString('en-AU'), 5.5);
       // photo marker annotations
       const r = building.markerSize === 'normal' ? 7.5 : 5, Ln = r * 2.1;

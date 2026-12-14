@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v41 (14 Dec 2026)';
+const APP_VERSION = 'v42 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -131,6 +131,7 @@ async function loadJob(pid) {
   const photos = await DB.photosLight(pid);
   buildings.sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
   levels.sort((a, b) => a.order - b.order);
+  for (const p of photos) if (/^significant/i.test(p.condition || '')) p.condition = 'Major defect'; // renamed in v42
   S.job = { project, buildings, levels, plans, photos };
   number();
   return S.job;
@@ -1374,7 +1375,7 @@ function exportWording(b) {
   const data = {
     app: 'pp-dilapp-wording', version: 1, projectId: P.id, buildingId: b.id, building: b.name, address: b.address || P.address || '', client: P.client || '', site: P.site || '',
     inspectionDate: P.inspectionDate || '', reportType: P.reportType || '', exportedAt: now(),
-    instructions: 'Concise, factual, third-person Australian engineering language in one consistent voice. Less is more: cover the key points only and never repeat what the schedule of photographs already records. Keep facts, photo numbers and ids unchanged. Photo "description" (schedule of photographs): one or two brief sentences giving the element, location and defect with its extent (e.g. crack width and length). Photo "caption" (under the photo): a concise subject label of about 3 to 8 words, e.g. "Ceiling crack, Bedroom 1"; never the condition rating, direction of view or level, which already print under each photo. Building description: two or three short sentences from building_facts and what the photos in the Word draft show (form, storeys, main construction, setting); no address repeat, no photo-by-photo detail. Observations: brief, a short overall summary then at most a sentence or two per area on the main defect types and any notable items, with photo numbers in brackets; do not list every photo. Conclusions: brief and specific to what was found (main defect types, typical crack widths, any moderate or significant items), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
+    instructions: 'Concise, factual, third-person Australian engineering language in one consistent voice. Less is more: cover the key points only and never repeat what the schedule of photographs already records. Keep facts, photo numbers and ids unchanged. Photo "description" (schedule of photographs): one or two brief sentences giving the element, location and defect with its extent (e.g. crack width and length). Photo "caption" (under the photo): a concise subject label of about 3 to 8 words, e.g. "Ceiling crack, Bedroom 1"; never the condition rating, direction of view or level, which already print under each photo. Building description: two or three short sentences from building_facts and what the photos in the Word draft show (form, storeys, main construction, setting); no address repeat, no photo-by-photo detail. Observations: brief, a short overall summary then at most a sentence or two per area on the main defect types and any notable items, with photo numbers in brackets; do not list every photo. Conclusions: brief and specific to what was found (main defect types, typical crack widths, any moderate or major items), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
     building_facts: { storeys: b.storeys || '', age: b.age || '', construction: b.construction || '', weather: P.weather || '' },
     sections: {
       intro: Report.fill(b.intro || P.intro || Report.DEFAULTS.intro, T), description: b.description || Report.fill(Report.DEFAULTS.description, T),
