@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v33 (14 Dec 2026)';
+const APP_VERSION = 'v34 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -776,8 +776,8 @@ function planWizard(level) {
   const s = sheet(`<div class="shead"><button class="btn sm" data-a="x">Cancel</button><div class="grow" style="text-align:center"><b>Plan for ${E(level.name)}</b></div><span style="width:70px"></span></div><div class="steps" id="wsteps"></div><div class="sbody" id="wbody"></div><div class="sfoot" id="wfoot"></div>`, { full: true });
   s.querySelector('[data-a=x]').onclick = () => { if (W.v) W.v.destroy(); s.close(); };
   const body = $('#wbody', s), foot = $('#wfoot', s);
-  const steps = ['Source', 'Straighten / crop', 'Scale', 'North'];
-  const stepIdx = { source: 0, crop: 1, scale: 2, north: 3 };
+  const steps = ['Source', 'Scale', 'Straighten / crop', 'North'];
+  const stepIdx = { source: 0, scale: 1, crop: 2, north: 3 };
   function chips() { $('#wsteps', s).innerHTML = steps.map((t, i) => `<span class="${i === stepIdx[W.step] ? 'on' : ''}">${i + 1}. ${t}</span>`).join(''); }
   function viewer(opts) { if (W.v) W.v.destroy(); body.innerHTML = '<div id="wv" style="flex:1;position:relative"></div>'; W.v = new Viewer($('#wv', s), opts); return W.v; }
 
@@ -800,8 +800,8 @@ function planWizard(level) {
     if (k === 'evac' || k === 'image') {
       const f = await pickFile('image/*', k === 'evac'); if (!f) return;
       busy('Loading image'); const d = await downscale(f, 3000, 0.9); done();
-      W.kind = k; W.srcCanvas = d.canvas; W.mode = 'quad'; W.quad = k === 'evac' ? [[.08, .08], [.92, .08], [.92, .92], [.08, .92]] : [[0, 0], [1, 0], [1, 1], [0, 1]];
-      stepCrop();
+      W.kind = k; setSrc(d.canvas); W.mode = 'quad'; W.quad = k === 'evac' ? [[.08, .08], [.92, .08], [.92, .92], [.08, .92]] : [[0, 0], [1, 0], [1, 1], [0, 1]];
+      stepScale();
     } else if (k === 'pdf') {
       const f = await pickFile('application/pdf,.pdf'); if (!f) return;
       busy('Saving PDF'); const src = { id: DB.uid(), projectId: S.pid, name: f.name, blob: new Blob([await f.arrayBuffer()], { type: 'application/pdf' }) };
@@ -830,15 +830,21 @@ function planWizard(level) {
     const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
     await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
     done();
-    W.pdf.pageObj = page; W.pdf.vp1 = vp1; W.srcCanvas = c; W.mode = 'rect'; W.quad = [[.25, .25], [.75, .25], [.75, .75], [.25, .75]];
-    stepCrop(true);
+    W.pdf.pageObj = page; W.pdf.vp1 = vp1; setSrc(c); W.mode = 'rect'; W.quad = [[.25, .25], [.75, .25], [.75, .75], [.25, .75]];
+    stepScale();
   }
+  function setSrc(cv) { W.srcBase = cv; W.srcCanvas = W.tilt ? tiltCanvas(cv, W.tilt) : cv; }
   function stepCrop(isPdf) {
     W.step = 'crop'; chips();
     const c = W.srcCanvas;
     const v = viewer({
       hint: isPdf ? 'Drag the corners around this building. Pinch to zoom.' : 'Drag the four corners onto the corners of the diagram to straighten it.',
       draw: (svg, vv) => {
+        { // faint square grid to judge whether the plan is straight
+          const [x0, y0] = vv.toS(0, 0), [x1, y1] = vv.toS(1, 1), step = Math.max(24, Math.min(x1 - x0, y1 - y0) / 8);
+          for (let x = x0; x <= x1 + 0.5; x += step) svgEl(svg, 'line', { x1: x, y1: y0, x2: x, y2: y1, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
+          for (let y = y0; y <= y1 + 0.5; y += step) svgEl(svg, 'line', { x1: x0, y1: y, x2: x1, y2: y, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
+        }
         const pts = W.quad.map(q => vv.toS(q[0], q[1]));
         svgEl(svg, 'polygon', { points: pts.map(p => p.join(',')).join(' '), fill: 'rgba(0,93,170,.12)', stroke: BLUE, 'stroke-width': 2 });
         pts.forEach(p => svgEl(svg, 'circle', { cx: p[0], cy: p[1], r: 13, fill: '#fff', stroke: BLUE, 'stroke-width': 3 }));
@@ -850,16 +856,20 @@ function planWizard(level) {
       }
     });
     v.setImage(c, c.width, c.height);
+    const tb = d => `<button class="btn sm" data-tilt="${d}">${d > 0 ? '+' : '−'}${Math.abs(d)}</button>`;
     foot.innerHTML = `${isPdf ? `<button class="btn sm" data-a="pp">‹</button><span class="muted">Page ${W.pdf.page} of ${W.pdf.n}</span><button class="btn sm" data-a="pn">›</button>` : `<button class="btn sm" data-a="mode">${W.mode === 'quad' ? 'Crop only (no straightening)' : 'Straighten (4 corners)'}</button>`}
+      <div class="row" style="width:100%;gap:4px;align-items:center;flex-wrap:wrap"><span class="muted">Straighten</span>${[-10, -5, -1].map(tb).join('')}<b style="min-width:44px;text-align:center">${(W.tilt || 0) > 0 ? '+' : ''}${W.tilt || 0}°</b>${[1, 5, 10].map(tb).join('')}${W.tilt ? '<button class="btn sm" data-tilt="0">Reset</button>' : ''}</div>
       <button class="btn sm" data-a="all">Whole ${isPdf ? 'page' : 'image'}</button><button class="btn sm" data-a="rot" title="Rotate 90° clockwise">⟳ 90°${isPdf && W.turn ? ` (${W.turn}°)` : ''}</button><span class="grow"></span><button class="btn pri" data-a="next">Next</button>`;
     if (isPdf) {
       foot.querySelector('[data-a=pp]').onclick = () => { if (W.pdf.page > 1) { W.pdf.page--; pdfPage(); } };
       foot.querySelector('[data-a=pn]').onclick = () => { if (W.pdf.page < W.pdf.n) { W.pdf.page++; pdfPage(); } };
     } else foot.querySelector('[data-a=mode]').onclick = () => { W.mode = W.mode === 'quad' ? 'rect' : 'quad'; if (W.mode === 'rect') { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); W.quad = [[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)], [Math.min(...xs), Math.max(...ys)]]; } stepCrop(false); };
+    $$('[data-tilt]', foot).forEach(bt => bt.onclick = () => { const d = +bt.dataset.tilt; W.tilt = d === 0 ? 0 : Math.max(-45, Math.min(45, (W.tilt || 0) + d)); setSrc(W.srcBase || W.srcCanvas); stepCrop(isPdf); });
     foot.querySelector('[data-a=all]').onclick = () => { W.quad = [[0, 0], [1, 0], [1, 1], [0, 1]]; v.redraw(); };
     foot.querySelector('[data-a=rot]').onclick = () => {
       if (isPdf) { W.turn = ((W.turn || 0) + 90) % 360; toast(W.turn ? `Plan will be turned ${W.turn}° clockwise after cropping` : 'No rotation'); stepCrop(true); return; }
-      W.srcCanvas = rot90(W.srcCanvas);
+      setSrc(rot90(W.srcBase || W.srcCanvas));
+      if (W.scaleIn && W.scaleIn.a) { const r = ([u, w]) => [1 - w, u]; W.scaleIn.a = r(W.scaleIn.a); W.scaleIn.b = r(W.scaleIn.b); }
       W.quad = W.quad.map(([u, w]) => [1 - w, u]); if (W.mode === 'quad') W.quad = [W.quad[3], W.quad[0], W.quad[1], W.quad[2]];
       else { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); W.quad = [[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)], [Math.min(...xs), Math.max(...ys)]]; }
       stepCrop(false);
@@ -868,6 +878,7 @@ function planWizard(level) {
       busy('Preparing plan');
       try {
         if (isPdf) {
+          if (W.tilt) { await pdfTiltedCrop(); done(); finishScale(); stepNorth(); return; }
           const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]);
           const cr = { u0: Math.max(0, Math.min(...xs)), v0: Math.max(0, Math.min(...ys)), u1: Math.min(1, Math.max(...xs)), v1: Math.min(1, Math.max(...ys)) };
           const vp1 = W.pdf.vp1, cw = (cr.u1 - cr.u0) * vp1.width, ch = (cr.v1 - cr.v0) * vp1.height;
@@ -880,23 +891,43 @@ function planWizard(level) {
           for (let t = 0; t < (W.turn || 0); t += 90) W.out = rot90(W.out);
         } else if (W.mode === 'quad') W.out = warp(W.srcCanvas, W.quad);
         else { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); const x0 = Math.min(...xs) * c.width, y0 = Math.min(...ys) * c.height, w = (Math.max(...xs) - Math.min(...xs)) * c.width, h = (Math.max(...ys) - Math.min(...ys)) * c.height; const o = document.createElement('canvas'); o.width = Math.round(w); o.height = Math.round(h); o.getContext('2d').drawImage(c, x0, y0, w, h, 0, 0, o.width, o.height); W.out = o; }
-        W.outBase = W.out; if (W.tilt) W.out = tiltCanvas(W.outBase, W.tilt);
-        done(); stepScale();
+        done(); finishScale(); stepNorth();
       } catch (e) { done(); toast('Could not prepare plan: ' + e.message); console.error(e); }
     };
   }
+  // crop box drawn on the turned preview -> page area -> sharp render -> turn -> cut the box out
+  async function pdfTiltedCrop() {
+    const B = W.srcBase, T = W.srcCanvas, a = W.tilt * Math.PI / 180, co = Math.cos(a), si = Math.sin(a);
+    const toBase = (X, Y) => { const dx = X - T.width / 2, dy = Y - T.height / 2; return [dx * co + dy * si + B.width / 2, -dx * si + dy * co + B.height / 2]; };
+    const xs = W.quad.map(q => q[0] * T.width), ys = W.quad.map(q => q[1] * T.height);
+    const X0 = Math.min(...xs), X1 = Math.max(...xs), Y0 = Math.min(...ys), Y1 = Math.max(...ys);
+    const corners = [[X0, Y0], [X1, Y0], [X1, Y1], [X0, Y1]].map(p => toBase(...p));
+    const bu = corners.map(p => p[0] / B.width), bv = corners.map(p => p[1] / B.height);
+    const cr = { u0: Math.max(0, Math.min(...bu)), v0: Math.max(0, Math.min(...bv)), u1: Math.min(1, Math.max(...bu)), v1: Math.min(1, Math.max(...bv)) };
+    const vp1 = W.pdf.vp1, cw = (cr.u1 - cr.u0) * vp1.width, ch = (cr.v1 - cr.v0) * vp1.height;
+    const sc = Math.min(3000 / cw, 3000 / ch, 10);
+    const vp = W.pdf.pageObj.getViewport({ scale: sc, offsetX: -cr.u0 * vp1.width * sc, offsetY: -cr.v0 * vp1.height * sc });
+    const R = document.createElement('canvas'); R.width = Math.round(cw * sc); R.height = Math.round(ch * sc);
+    const rx = R.getContext('2d'); rx.fillStyle = '#fff'; rx.fillRect(0, 0, R.width, R.height);
+    await W.pdf.pageObj.render({ canvasContext: rx, viewport: vp }).promise;
+    const k = sc * vp1.width / B.width; // render pixels per preview pixel
+    const R2 = tiltCanvas(R, W.tilt);
+    const [cbx, cby] = toBase((X0 + X1) / 2, (Y0 + Y1) / 2);
+    const px = (cbx - cr.u0 * B.width) * k - R.width / 2, py = (cby - cr.v0 * B.height) * k - R.height / 2;
+    const cx = px * co - py * si + R2.width / 2, cy = px * si + py * co + R2.height / 2;
+    const w = Math.round((X1 - X0) * k), h = Math.round((Y1 - Y0) * k);
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    const ox = out.getContext('2d'); ox.fillStyle = '#fff'; ox.fillRect(0, 0, w, h); ox.drawImage(R2, cx - w / 2, cy - h / 2, w, h, 0, 0, w, h);
+    W.out = out; W.crop = cr; W.pxPerPt = sc; W.view = W.pdf.pageObj.view; W.rot = W.pdf.pageObj.rotate;
+    for (let t = 0; t < (W.turn || 0); t += 90) W.out = rot90(W.out);
+  }
   function stepScale() {
     W.step = 'scale'; chips();
-    const o = W.out; W.a = W.a || [0.3, 0.5]; W.b = W.b || [0.7, 0.5];
+    const o = W.srcBase || W.srcCanvas, isPdf = W.kind === 'pdf'; W.a = W.a || [0.3, 0.5]; W.b = W.b || [0.7, 0.5];
     const v = viewer({
       hint: 'Drag the A and B bubbles. The fine line ends (shown magnified while you drag) go on two points a known distance apart, such as door to door or grid lines. Then enter the distance.',
       loupe: true,
       draw: (svg, vv) => {
-        { // faint square grid to judge whether the plan is straight
-          const [x0, y0] = vv.toS(0, 0), [x1, y1] = vv.toS(1, 1), step = Math.max(24, Math.min(x1 - x0, y1 - y0) / 8);
-          for (let x = x0; x <= x1 + 0.5; x += step) svgEl(svg, 'line', { x1: x, y1: y0, x2: x, y2: y1, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
-          for (let y = y0; y <= y1 + 0.5; y += step) svgEl(svg, 'line', { x1: x0, y1: y, x2: x1, y2: y, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
-        }
         const [ax, ay] = vv.toS(...W.a), [bx, by] = vv.toS(...W.b), OFF = 46;
         svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: '#fff', 'stroke-width': 4, opacity: 0.7 });
         svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: RED, 'stroke-width': 1.5 });
@@ -913,20 +944,35 @@ function planWizard(level) {
       onHandleMove: (i, u, w) => { if (i === 0) W.a = [u, w]; else W.b = [u, w]; }
     });
     v.setImage(o, o.width, o.height);
-    const tb = d => `<button class="btn sm" data-tilt="${d}">${d > 0 ? '+' : '−'}${Math.abs(d)}</button>`;
-    foot.innerHTML = `<div class="row" style="width:100%;gap:4px;align-items:center;flex-wrap:wrap"><span class="muted">Straighten</span>${[-10, -5, -1].map(tb).join('')}<b style="min-width:44px;text-align:center">${(W.tilt || 0) > 0 ? '+' : ''}${W.tilt || 0}°</b>${[1, 5, 10].map(tb).join('')}${W.tilt ? '<button class="btn sm" data-tilt="0">Reset</button>' : ''}</div>
-      <label class="muted">A–B distance (m)</label><input type="number" id="dist" step="0.01" inputmode="decimal" style="width:100px" value="${W.dist || ''}">
+    foot.innerHTML = `${isPdf ? `<div class="row" style="width:100%;gap:6px;align-items:center"><button class="btn sm" data-a="pp">‹</button><span class="muted">Page ${W.pdf.page} of ${W.pdf.n}</span><button class="btn sm" data-a="pn">›</button></div>` : ''}<label class="muted">A–B distance (m)</label><input type="number" id="dist" step="0.01" inputmode="decimal" style="width:100px" value="${W.dist || ''}">
       ${W.kind === 'pdf' ? `<label class="muted">or drawing scale 1:</label><input type="number" id="dscale" style="width:80px" placeholder="200" inputmode="numeric">` : ''}
       <span class="grow"></span><button class="btn sm" data-a="skip">Skip</button><button class="btn pri" data-a="next">Next</button>`;
-    $$('[data-tilt]', foot).forEach(bt => bt.onclick = () => { const d = +bt.dataset.tilt; W.tilt = d === 0 ? 0 : Math.max(-45, Math.min(45, (W.tilt || 0) + d)); W.out = W.tilt ? tiltCanvas(W.outBase || W.out, W.tilt) : (W.outBase || W.out); stepScale(); });
-    foot.querySelector('[data-a=skip]').onclick = () => { W.scale = null; stepNorth(); };
+    if (isPdf) { foot.querySelector('[data-a=pp]').onclick = () => { if (W.pdf.page > 1) { W.pdf.page--; pdfPage(); } }; foot.querySelector('[data-a=pn]').onclick = () => { if (W.pdf.page < W.pdf.n) { W.pdf.page++; pdfPage(); } }; }
+    foot.querySelector('[data-a=skip]').onclick = () => { W.scaleIn = null; stepCrop(isPdf); };
     foot.querySelector('[data-a=next]').onclick = () => {
       const ds = $('#dscale', s) && +$('#dscale', s).value, dist = +$('#dist', s).value;
-      if (ds) W.scale = { mPerPx: (1 / W.pxPerPt) * 0.000352778 * ds, drawingScale: ds };
-      else if (dist > 0) { const px = Math.hypot((W.b[0] - W.a[0]) * o.width, (W.b[1] - W.a[1]) * o.height); W.scale = { mPerPx: dist / px, a: W.a, b: W.b, dist }; W.dist = dist; }
+      if (ds) W.scaleIn = { ds };
+      else if (dist > 0) { W.scaleIn = { a: [...W.a], b: [...W.b], dist }; W.dist = dist; }
       else return toast('Enter the distance between A and B, or tap Skip');
-      stepNorth();
+      stepCrop(isPdf);
     };
+  }
+  // the scale was measured on the whole sheet; carry it through the turn, straighten and crop to the finished plan
+  function finishScale() {
+    const si = W.scaleIn; W.scale = null; if (!si) return;
+    if (si.ds) { W.scale = { mPerPx: (1 / W.pxPerPt) * 0.000352778 * si.ds, drawingScale: si.ds }; return; }
+    const B = W.srcBase || W.srcCanvas, A0 = [si.a[0] * B.width, si.a[1] * B.height], B0 = [si.b[0] * B.width, si.b[1] * B.height];
+    let px;
+    if (W.kind === 'pdf') px = Math.hypot(B0[0] - A0[0], B0[1] - A0[1]) * W.pxPerPt * W.pdf.vp1.width / B.width; // preview px -> plan px
+    else if (W.mode === 'quad') {
+      const T = W.srcCanvas, a = (W.tilt || 0) * Math.PI / 180, co = Math.cos(a), sn = Math.sin(a);
+      const toT = ([x, y]) => { const dx = x - B.width / 2, dy = y - B.height / 2; return [dx * co - dy * sn + T.width / 2, dx * sn + dy * co + T.height / 2]; };
+      const P = W.quad.map(q => [q[0] * T.width, q[1] * T.height]), w = W.out.width, h = W.out.height;
+      const Hm = homography(P, [[0, 0], [w, 0], [w, h], [0, h]]);
+      const map = ([x, y]) => { const z = Hm[6] * x + Hm[7] * y + 1; return [(Hm[0] * x + Hm[1] * y + Hm[2]) / z, (Hm[3] * x + Hm[4] * y + Hm[5]) / z]; };
+      const a2 = map(toT(A0)), b2 = map(toT(B0)); px = Math.hypot(b2[0] - a2[0], b2[1] - a2[1]);
+    } else px = Math.hypot(B0[0] - A0[0], B0[1] - A0[1]); // turning and cropping keep the pixel size
+    W.scale = { mPerPx: si.dist / px, dist: si.dist };
   }
   function stepNorth() {
     W.step = 'north'; chips();
