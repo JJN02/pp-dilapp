@@ -264,6 +264,13 @@ const Docx = (() => {
     const rep = s => s.replace(/\{\{([A-Z_]+)\}\}/g, (m, k) => k in V ? esc(V[k]) : m);
     // REV on cover/footer shows "Rev X"; in the issue table it shows the code alone
     doc = doc.replace('{{REV}}', esc('Rev ' + V.REV));
+    // cover: building name on one line, then the whole address on its own line
+    { const nm = building.name || '', ad = building.address || project.address || ''; if (nm && ad) {
+      // the cover box is linked to the document properties, which hold one line only: unlink it so Word keeps the line break
+      const k = doc.indexOf('<w:alias w:val="PROJECT NAME"/>'), e = k < 0 ? -1 : doc.indexOf('</w:sdtPr>', k);
+      if (e > 0) doc = doc.slice(0, k) + doc.slice(k, e).replace(/<w:dataBinding[^>]*\/>/, '').replace('<w:text/>', '<w:text w:multiLine="1"/>') + doc.slice(e);
+      doc = doc.replace('<w:t>{{PROJECT_NAME}}</w:t>', () => `<w:t>${esc(nm)}</w:t><w:br/><w:t>${esc(ad)}</w:t>`);
+    } }
     zip.file('word/document.xml', rep(doc));
     for (const f of Object.keys(zip.files)) {
       if (/^word\/footer\d+\.xml$/.test(f)) { const x = await zip.file(f).async('string'); zip.file(f, rep(x.replace(/\{\{REV\}\}/g, 'Rev {{REV}}'))); }

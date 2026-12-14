@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v36 (14 Dec 2026)';
+const APP_VERSION = 'v37 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -102,6 +102,11 @@ async function shareFile(blob, name, info = '') {
   $$('[data-copy]', s).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Copied'); } catch (e) { toast(b.dataset.copy); } });
 }
 const fname = s => String(s || '').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
+// short file names (long OneDrive paths stop Word opening a file): job number first, then a shortened title
+const ABBR = { storey: 'St', storeys: 'St', residential: 'Res', residence: 'Res', house: 'Hse', apartment: 'Apt', apartments: 'Apts', building: 'Bldg', buildings: 'Bldgs', commercial: 'Comm', hotel: 'Htl', street: 'St', road: 'Rd', avenue: 'Ave', terrace: 'Tce', north: 'N', south: 'S', east: 'E', west: 'W', 'north-east': 'NE', 'north-west': 'NW', 'south-east': 'SE', 'south-west': 'SW', units: 'Units', carpark: 'Cpk', neighbours: 'Nbrs', the: '', and: '&', of: '' };
+const shortTitle = (t, max = 24) => { let o = String(t || '').split(/\s+/).map(w => { const k = w.toLowerCase().replace(/[(),]/g, ''); return k in ABBR ? ABBR[k] : w.replace(/[(),]/g, ''); }).filter(Boolean).join(' ').replace(/\b(\d+) St\b/g, '$1St'); return o.length > max ? o.slice(0, max).trim() : o; };
+const repAbbr = t => (String(t || 'Building Condition Report').match(/[A-Za-z]+/g) || []).filter(w => !/^(of|and|the)$/i.test(w)).map(w => w[0].toUpperCase()).join('');
+const shortName = (P, title, rest) => fname([P.projectNo, shortTitle(title), rest].filter(Boolean).join(' '));
 
 /* ---------- tips: shown until "Got it" on this phone ---------- */
 function tip(key, html) { return LS.get('pp_tip_' + key) ? '' : `<div class="warnbox" data-tipbox="${key}" style="margin:6px 8px;padding:8px 10px;font-size:13px;background:#eef5fc;border-color:#b9d3ec;color:#123">💡 ${html} <button class="btn sm" data-gotit="${key}" style="margin-left:6px">Got it</button></div>`; }
@@ -1208,7 +1213,7 @@ function renderReport() {
       if (miss.length && !(await ask(`${miss.length} photo${miss.length > 1 ? 's are' : ' is'} missing a condition rating, description or element (photo ${miss.slice(0, 12).map(p => p.num).join(', ')}${miss.length > 12 ? '…' : ''}). Those boxes will show "Not rated", "No description recorded." or "General". Make the report anyway?`, 'Make report'))) return;
       await freezeLocked();
       busy('Building Word report');
-      try { const blob = await Docx.build(j, b, { progress: busy, perRow: +P.perRow || 2 }); done(); shareFile(blob, fname(`${P.projectNo ? P.projectNo + ' ' : ''}${b.name} - ${P.reportType || 'Building Condition Report'} Rev ${P.rev || 'A'}.docx`)); }
+      try { const blob = await Docx.build(j, b, { progress: busy, perRow: +P.perRow || 2 }); done(); shareFile(blob, shortName(P, b.name, `${repAbbr(P.reportType)} Rev ${P.rev || 'A'}.docx`)); }
       catch (e) { done(); console.error(e); toast('Report failed: ' + e.message, 5000); }
     };
     $('#mkPdf').onclick = async () => {
@@ -1217,7 +1222,7 @@ function renderReport() {
       if (!sheets.length) return toast('No levels with a plan and photos yet');
       if (!(await pdfScales(b, sheets))) return;
       busy('Building photo plans');
-      try { const bytes = await Maps.buildPdf(j, sheets, { title: b.name, date: new Date(P.reportDate || Date.now()).toLocaleDateString('en-AU') }); done(); shareFile(new Blob([bytes], { type: 'application/pdf' }), fname(`${P.projectNo ? P.projectNo + ' ' : ''}${b.name} - Photo Location Plans Rev ${P.rev || 'A'}.pdf`)); }
+      try { const bytes = await Maps.buildPdf(j, sheets, { title: b.name, date: new Date(P.reportDate || Date.now()).toLocaleDateString('en-AU') }); done(); shareFile(new Blob([bytes], { type: 'application/pdf' }), shortName(P, b.name, `Plans Rev ${P.rev || 'A'}.pdf`)); }
       catch (e) { done(); console.error(e); toast('PDF failed: ' + e.message, 5000); }
     };
   }
@@ -1259,7 +1264,7 @@ function exportWording(b) {
     },
     photos: (() => { const off = new Set(j.levels.filter(l => l.noReport).map(l => l.id)); return j.photos.filter(p => p.buildingId === b.id && !off.has(p.levelId)); })().sort((x, y) => x.num - y.num).map(p => ({ id: p.id, photo: p.num, level: (lById(p.levelId) || {}).name, element: p.element || '', condition: p.condition || '', include: p.include !== false, inspector: p.inspector || '', as_dictated: p.raw || p.description || '', description: p.description || '', caption: p.caption || '' }))
   };
-  shareFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), fname(`${b.name} - wording ${todayISO()}.json`), '<p class="muted">Upload this to Claude in your project with "polish the wording", then import the file Claude gives back.</p>');
+  shareFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), shortName(J().project, b.name, `wording ${todayISO().slice(2).replace(/-/g, '')}.json`), '<p class="muted">Upload this to Claude in your project with "polish the wording", then import the file Claude gives back.</p>');
 }
 async function importWording(file) {
   const f = file || await pickFile('.json,application/json,text/plain'); if (!f) return;
@@ -1368,8 +1373,8 @@ async function exportJob(kind) {
     const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'STORE' }, m => busy(`Packing ${Math.round(m.percent)}%`));
     done();
     if (kind === 'backup') { P.lastBackup = now(); await save('projects', P); }
-    const label = { setup: 'job setup', photos: `photos ${me() || 'me'}`, backup: 'backup' }[kind];
-    const name = fname(`${P.name} - ${label} ${todayISO()}.dilapp.zip`);
+    const label = { setup: 'setup', photos: `photos ${(me() || 'me').split(/\s+/)[0]}`, backup: 'backup' }[kind];
+    const name = shortName(P, P.projectNo ? '' : P.name, `${label} ${todayISO().slice(2).replace(/-/g, '')}.dilapp.zip`);
     let info = '';
     if (kind === 'photos') info = `<p>${photos.length} photos. Send to <b>${E(P.leadName || 'the job lead')}</b>${P.leadEmail ? ` <button class="btn sm" data-copy="${E(P.leadEmail)}">Copy ${E(P.leadEmail)}</button>` : ''}${P.folder ? `<br>or save into the job folder: <a href="${E(P.folder)}" target="_blank" rel="noopener">open folder</a>` : ''}</p>`;
     const lostTxt = [lost.photos && `${lost.photos} photo${lost.photos > 1 ? 's' : ''}`, lost.plans && `${lost.plans} plan image${lost.plans > 1 ? 's' : ''}`, lost.sources && `${lost.sources} original plan PDF${lost.sources > 1 ? 's' : ''}`].filter(Boolean).join(', ');
