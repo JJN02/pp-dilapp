@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v34 (14 Dec 2026)';
+const APP_VERSION = 'v35 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -23,7 +23,8 @@ function sheet(html, o = {}) {
   const bg = document.createElement('div'); bg.className = 'sheetbg';
   bg.innerHTML = `<div class="sheet ${o.full ? 'full' : ''}">${html}</div>`;
   document.body.append(bg);
-  if (!o.full && !o.modal) bg.addEventListener('click', e => { if (e.target === bg) close(); });
+  // close on a tap outside only when the press also started outside: on a PC a drag or text selection that ends off the sheet, or a pick in a drop-down list, must not close it
+  if (!o.full && !o.modal) { let downBg = false; bg.addEventListener('pointerdown', e => { downBg = e.target === bg; }); bg.addEventListener('click', e => { if (e.target === bg && downBg) close(); downBg = false; }); }
   function close() { bg.remove(); o.onClose && o.onClose(); }
   bg.close = close; return bg;
 }
@@ -776,8 +777,8 @@ function planWizard(level) {
   const s = sheet(`<div class="shead"><button class="btn sm" data-a="x">Cancel</button><div class="grow" style="text-align:center"><b>Plan for ${E(level.name)}</b></div><span style="width:70px"></span></div><div class="steps" id="wsteps"></div><div class="sbody" id="wbody"></div><div class="sfoot" id="wfoot"></div>`, { full: true });
   s.querySelector('[data-a=x]').onclick = () => { if (W.v) W.v.destroy(); s.close(); };
   const body = $('#wbody', s), foot = $('#wfoot', s);
-  const steps = ['Source', 'Scale', 'Straighten / crop', 'North'];
-  const stepIdx = { source: 0, scale: 1, crop: 2, north: 3 };
+  const steps = ['Source', 'Scale and north', 'Straighten / crop'];
+  const stepIdx = { source: 0, scale: 1, crop: 2, north: 1 };
   function chips() { $('#wsteps', s).innerHTML = steps.map((t, i) => `<span class="${i === stepIdx[W.step] ? 'on' : ''}">${i + 1}. ${t}</span>`).join(''); }
   function viewer(opts) { if (W.v) W.v.destroy(); body.innerHTML = '<div id="wv" style="flex:1;position:relative"></div>'; W.v = new Viewer($('#wv', s), opts); return W.v; }
 
@@ -833,18 +834,28 @@ function planWizard(level) {
     W.pdf.pageObj = page; W.pdf.vp1 = vp1; setSrc(c); W.mode = 'rect'; W.quad = [[.25, .25], [.75, .25], [.75, .75], [.25, .75]];
     stepScale();
   }
+  // small north arrow in the top-right corner of the screen
+  // small north arrow in the bottom-left corner of the plan view (it turns with the plan)
+  function northBadge(svg, vv, deg) {
+    const r = vv.el.getBoundingClientRect(), cx = 50, cy = r.height - 50, a = deg * Math.PI / 180, sx = Math.sin(a), sy = -Math.cos(a);
+    svgEl(svg, 'circle', { cx, cy, r: 38, fill: 'rgba(255,255,255,.9)', stroke: '#333', 'stroke-width': 1.5 });
+    svgEl(svg, 'line', { x1: cx - sx * 16, y1: cy - sy * 16, x2: cx + sx * 14, y2: cy + sy * 14, stroke: '#111', 'stroke-width': 4, 'stroke-linecap': 'round' });
+    svgEl(svg, 'polygon', { points: [[cx + sx * 20, cy + sy * 20], [cx + sx * 8 - sy * 7, cy + sy * 8 + sx * 7], [cx + sx * 8 + sy * 7, cy + sy * 8 - sx * 7]].map(q => q.join(',')).join(' '), fill: '#111' });
+    svgEl(svg, 'text', { x: cx + sx * 29, y: cy + sy * 29 + 5, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 700, fill: RED }, 'N');
+  }
   function setSrc(cv) { W.srcBase = cv; W.srcCanvas = W.tilt ? tiltCanvas(cv, W.tilt) : cv; }
   function stepCrop(isPdf) {
     W.step = 'crop'; chips();
     const c = W.srcCanvas;
     const v = viewer({
-      hint: isPdf ? 'Drag the corners around this building. Pinch to zoom.' : 'Drag the four corners onto the corners of the diagram to straighten it.',
+      hint: isPdf ? 'Drag the corners around this building. Pinch to zoom. The N arrow turns with the plan.' : 'Drag the four corners onto the corners of the diagram to straighten it. The N arrow turns with the plan.',
       draw: (svg, vv) => {
         { // faint square grid to judge whether the plan is straight
           const [x0, y0] = vv.toS(0, 0), [x1, y1] = vv.toS(1, 1), step = Math.max(24, Math.min(x1 - x0, y1 - y0) / 8);
           for (let x = x0; x <= x1 + 0.5; x += step) svgEl(svg, 'line', { x1: x, y1: y0, x2: x, y2: y1, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
           for (let y = y0; y <= y1 + 0.5; y += step) svgEl(svg, 'line', { x1: x0, y1: y, x2: x1, y2: y, stroke: BLUE, 'stroke-width': 0.6, opacity: 0.35 });
         }
+        northBadge(svg, vv, Maps.norm((W.northB || 0) + (W.tilt || 0) + (isPdf ? W.turn || 0 : 0)));
         const pts = W.quad.map(q => vv.toS(q[0], q[1]));
         svgEl(svg, 'polygon', { points: pts.map(p => p.join(',')).join(' '), fill: 'rgba(0,93,170,.12)', stroke: BLUE, 'stroke-width': 2 });
         pts.forEach(p => svgEl(svg, 'circle', { cx: p[0], cy: p[1], r: 13, fill: '#fff', stroke: BLUE, 'stroke-width': 3 }));
@@ -859,7 +870,7 @@ function planWizard(level) {
     const tb = d => `<button class="btn sm" data-tilt="${d}">${d > 0 ? '+' : '−'}${Math.abs(d)}</button>`;
     foot.innerHTML = `${isPdf ? `<button class="btn sm" data-a="pp">‹</button><span class="muted">Page ${W.pdf.page} of ${W.pdf.n}</span><button class="btn sm" data-a="pn">›</button>` : `<button class="btn sm" data-a="mode">${W.mode === 'quad' ? 'Crop only (no straightening)' : 'Straighten (4 corners)'}</button>`}
       <div class="row" style="width:100%;gap:4px;align-items:center;flex-wrap:wrap"><span class="muted">Straighten</span>${[-10, -5, -1].map(tb).join('')}<b style="min-width:44px;text-align:center">${(W.tilt || 0) > 0 ? '+' : ''}${W.tilt || 0}°</b>${[1, 5, 10].map(tb).join('')}${W.tilt ? '<button class="btn sm" data-tilt="0">Reset</button>' : ''}</div>
-      <button class="btn sm" data-a="all">Whole ${isPdf ? 'page' : 'image'}</button><button class="btn sm" data-a="rot" title="Rotate 90° clockwise">⟳ 90°${isPdf && W.turn ? ` (${W.turn}°)` : ''}</button><span class="grow"></span><button class="btn pri" data-a="next">Next</button>`;
+      <button class="btn sm" data-a="all">Whole ${isPdf ? 'page' : 'image'}</button><button class="btn sm" data-a="rot" title="Rotate 90° clockwise">⟳ 90°${isPdf && W.turn ? ` (${W.turn}°)` : ''}</button><span class="grow"></span><button class="btn pri" data-a="next">Save plan</button>`;
     if (isPdf) {
       foot.querySelector('[data-a=pp]').onclick = () => { if (W.pdf.page > 1) { W.pdf.page--; pdfPage(); } };
       foot.querySelector('[data-a=pn]').onclick = () => { if (W.pdf.page < W.pdf.n) { W.pdf.page++; pdfPage(); } };
@@ -868,7 +879,7 @@ function planWizard(level) {
     foot.querySelector('[data-a=all]').onclick = () => { W.quad = [[0, 0], [1, 0], [1, 1], [0, 1]]; v.redraw(); };
     foot.querySelector('[data-a=rot]').onclick = () => {
       if (isPdf) { W.turn = ((W.turn || 0) + 90) % 360; toast(W.turn ? `Plan will be turned ${W.turn}° clockwise after cropping` : 'No rotation'); stepCrop(true); return; }
-      setSrc(rot90(W.srcBase || W.srcCanvas));
+      setSrc(rot90(W.srcBase || W.srcCanvas)); W.northB = Maps.norm((W.northB || 0) + 90);
       if (W.scaleIn && W.scaleIn.a) { const r = ([u, w]) => [1 - w, u]; W.scaleIn.a = r(W.scaleIn.a); W.scaleIn.b = r(W.scaleIn.b); }
       W.quad = W.quad.map(([u, w]) => [1 - w, u]); if (W.mode === 'quad') W.quad = [W.quad[3], W.quad[0], W.quad[1], W.quad[2]];
       else { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); W.quad = [[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)], [Math.min(...xs), Math.max(...ys)]]; }
@@ -878,7 +889,7 @@ function planWizard(level) {
       busy('Preparing plan');
       try {
         if (isPdf) {
-          if (W.tilt) { await pdfTiltedCrop(); done(); finishScale(); stepNorth(); return; }
+          if (W.tilt) { await pdfTiltedCrop(); done(); finishScale(); finishNorth(); return savePlan(); }
           const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]);
           const cr = { u0: Math.max(0, Math.min(...xs)), v0: Math.max(0, Math.min(...ys)), u1: Math.min(1, Math.max(...xs)), v1: Math.min(1, Math.max(...ys)) };
           const vp1 = W.pdf.vp1, cw = (cr.u1 - cr.u0) * vp1.width, ch = (cr.v1 - cr.v0) * vp1.height;
@@ -891,7 +902,7 @@ function planWizard(level) {
           for (let t = 0; t < (W.turn || 0); t += 90) W.out = rot90(W.out);
         } else if (W.mode === 'quad') W.out = warp(W.srcCanvas, W.quad);
         else { const xs = W.quad.map(q => q[0]), ys = W.quad.map(q => q[1]); const x0 = Math.min(...xs) * c.width, y0 = Math.min(...ys) * c.height, w = (Math.max(...xs) - Math.min(...xs)) * c.width, h = (Math.max(...ys) - Math.min(...ys)) * c.height; const o = document.createElement('canvas'); o.width = Math.round(w); o.height = Math.round(h); o.getContext('2d').drawImage(c, x0, y0, w, h, 0, 0, o.width, o.height); W.out = o; }
-        done(); finishScale(); stepNorth();
+        done(); finishScale(); finishNorth(); await savePlan();
       } catch (e) { done(); toast('Could not prepare plan: ' + e.message); console.error(e); }
     };
   }
@@ -925,9 +936,10 @@ function planWizard(level) {
     W.step = 'scale'; chips();
     const o = W.srcBase || W.srcCanvas, isPdf = W.kind === 'pdf'; W.a = W.a || [0.3, 0.5]; W.b = W.b || [0.7, 0.5];
     const v = viewer({
-      hint: 'Drag the A and B bubbles. The fine line ends (shown magnified while you drag) go on two points a known distance apart, such as door to door or grid lines. Then enter the distance.',
+      hint: 'Drag the A and B bubbles. The fine line ends (shown magnified while you drag) go on two points a known distance apart, such as door to door or grid lines. Enter the distance, then turn the N arrow to match north on the drawing.',
       loupe: true,
       draw: (svg, vv) => {
+        northBadge(svg, vv, W.northB || 0);
         const [ax, ay] = vv.toS(...W.a), [bx, by] = vv.toS(...W.b), OFF = 46;
         svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: '#fff', 'stroke-width': 4, opacity: 0.7 });
         svgEl(svg, 'line', { x1: ax, y1: ay, x2: bx, y2: by, stroke: RED, 'stroke-width': 1.5 });
@@ -946,7 +958,16 @@ function planWizard(level) {
     v.setImage(o, o.width, o.height);
     foot.innerHTML = `${isPdf ? `<div class="row" style="width:100%;gap:6px;align-items:center"><button class="btn sm" data-a="pp">‹</button><span class="muted">Page ${W.pdf.page} of ${W.pdf.n}</span><button class="btn sm" data-a="pn">›</button></div>` : ''}<label class="muted">A–B distance (m)</label><input type="number" id="dist" step="0.01" inputmode="decimal" style="width:100px" value="${W.dist || ''}">
       ${W.kind === 'pdf' ? `<label class="muted">or drawing scale 1:</label><input type="number" id="dscale" style="width:80px" placeholder="200" inputmode="numeric">` : ''}
-      <span class="grow"></span><button class="btn sm" data-a="skip">Skip</button><button class="btn pri" data-a="next">Next</button>`;
+      <div class="row" style="width:100%;gap:4px;align-items:center;flex-wrap:wrap"><span class="muted">North</span><button class="btn sm" data-r="-15">⟲15</button><button class="btn sm" data-r="-1">−1</button><input type="range" id="nr" min="0" max="359" value="${Math.round(W.northB || 0)}" style="flex:1;min-width:90px"><button class="btn sm" data-r="1">+1</button><button class="btn sm" data-r="15">⟳15</button><span id="nv" class="muted" style="min-width:36px">${Math.round(W.northB || 0)}°</span><button class="btn sm" data-a="phone">From phone</button></div>
+      <span class="grow"></span><button class="btn sm" data-a="skip">Skip scale</button><button class="btn pri" data-a="next">Next</button>`;
+    const setN = d => { W.northB = Maps.norm(d); $('#nr', s).value = Math.round(W.northB); $('#nv', s).textContent = Math.round(W.northB) + '°'; v.redraw(); };
+    $('#nr', s).oninput = e => setN(+e.target.value);
+    $$('[data-r]', foot).forEach(b => b.onclick = () => setN((W.northB || 0) + +b.dataset.r));
+    foot.querySelector('[data-a=phone]').onclick = async () => {
+      if (!C.on) { const ok = await startCompass(); if (!ok) return; await new Promise(r => setTimeout(r, 900)); }
+      if (C.mag == null) return toast('No compass reading yet. Try again.');
+      const up = Maps.norm(C.mag + parseFloat(LS.get('pp_decl', '11') || 0)); setN(-up); toast(`Top of the sheet faces ${Math.round(up)}° (${Maps.compassName(up)})`);
+    };
     if (isPdf) { foot.querySelector('[data-a=pp]').onclick = () => { if (W.pdf.page > 1) { W.pdf.page--; pdfPage(); } }; foot.querySelector('[data-a=pn]').onclick = () => { if (W.pdf.page < W.pdf.n) { W.pdf.page++; pdfPage(); } }; }
     foot.querySelector('[data-a=skip]').onclick = () => { W.scaleIn = null; stepCrop(isPdf); };
     foot.querySelector('[data-a=next]').onclick = () => {
@@ -973,6 +994,21 @@ function planWizard(level) {
       const a2 = map(toT(A0)), b2 = map(toT(B0)); px = Math.hypot(b2[0] - a2[0], b2[1] - a2[1]);
     } else px = Math.hypot(B0[0] - A0[0], B0[1] - A0[1]); // turning and cropping keep the pixel size
     W.scale = { mPerPx: si.dist / px, dist: si.dist };
+  }
+  function finishNorth() {
+    let n = (W.northB || 0) + (W.tilt || 0) + (W.kind === 'pdf' ? W.turn || 0 : 0);
+    if (W.kind !== 'pdf' && W.mode === 'quad') { // perspective straightening can bend directions: map a short north line from the middle of the corners
+      const B = W.srcBase || W.srcCanvas, T = W.srcCanvas, a = (W.tilt || 0) * Math.PI / 180, co = Math.cos(a), sn = Math.sin(a);
+      const fromT = ([X, Y]) => { const dx = X - T.width / 2, dy = Y - T.height / 2; return [dx * co + dy * sn + B.width / 2, -dx * sn + dy * co + B.height / 2]; };
+      const toT = ([x, y]) => { const dx = x - B.width / 2, dy = y - B.height / 2; return [dx * co - dy * sn + T.width / 2, dx * sn + dy * co + T.height / 2]; };
+      const P = W.quad.map(q => [q[0] * T.width, q[1] * T.height]), w = W.out.width, h = W.out.height;
+      const Hm = homography(P, [[0, 0], [w, 0], [w, h], [0, h]]);
+      const map = ([x, y]) => { const z = Hm[6] * x + Hm[7] * y + 1; return [(Hm[0] * x + Hm[1] * y + Hm[2]) / z, (Hm[3] * x + Hm[4] * y + Hm[5]) / z]; };
+      const c = fromT([P.reduce((t, p) => t + p[0], 0) / 4, P.reduce((t, p) => t + p[1], 0) / 4]), r = (W.northB || 0) * Math.PI / 180, L = Math.min(B.width, B.height) / 20;
+      const p0 = map(toT(c)), p1 = map(toT([c[0] + Math.sin(r) * L, c[1] - Math.cos(r) * L]));
+      n = Math.atan2(p1[0] - p0[0], -(p1[1] - p0[1])) * 180 / Math.PI;
+    }
+    W.north = Maps.norm(n);
   }
   function stepNorth() {
     W.step = 'north'; chips();
