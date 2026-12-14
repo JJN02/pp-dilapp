@@ -288,7 +288,7 @@ const Maps = {
       F(183, 19.5, new Date().toLocaleString('en-AU'), 5.5);
       // photo marker annotations
       const r = building.markerSize === 'normal' ? 7.5 : 5, Ln = r * 2.1;
-      const pos = this._spread(photos.filter(p => p.u != null).map(p => ({ p, x: px + p.u * w, y: py + (1 - p.v) * h })), r, Ln);
+      const pos = this._spread(photos.filter(p => p.u != null).map(p => ({ p, x: px + p.u * w, y: py + (1 - p.v) * h, rx: String(p.num).length > 2 ? r * 1.35 : r })), r, Ln);
       for (const m of pos) {
         const p = m.p, ax = m.x, ay = m.y, cx = m.lx, cy = m.ly, moved = m.moved;
         if (moved) { // leader line and dot from the exact spot to the moved number
@@ -297,18 +297,20 @@ const Maps = {
           page.drawCircle({ x: ax, y: ay, size: 1.4, color: rgb(0.84, 0.157, 0.157) });
         }
         const desc = `Photo ${p.num}: ${p.description || ''}`.trim();
+        const rx = m.rx; // three-digit numbers get a wider oval so they read clearly
         this._annot(doc, page, {
-          Subtype: 'Circle', Rect: [cx - r, cy - r, cx + r, cy + r], C: [0.84, 0.157, 0.157], IC: [1, 1, 1],
+          Subtype: 'Circle', Rect: [cx - rx, cy - r, cx + rx, cy + r], C: [0.84, 0.157, 0.157], IC: [1, 1, 1],
           BS: { W: 1.4 }, Contents: desc, T: 'Projex Partners', Subj: 'Photo marker', NM: `pm-${p.id}-c`
-        }, `q 1 1 1 rg 0.84 0.157 0.157 RG 1.4 w ${circlePath(r, r, r - 0.7)} B Q`, [0, 0, 2 * r, 2 * r]);
-        const fs = r * (String(p.num).length > 2 ? 0.95 : 1.15), tw = bold.widthOfTextAtSize(String(p.num), fs);
+        }, `q 1 1 1 rg 0.84 0.157 0.157 RG 1.4 w ${circlePath(rx, r, rx - 0.7, r - 0.7)} B Q`, [0, 0, 2 * rx, 2 * r]);
+        const fs = r * (String(p.num).length > 2 ? 1.05 : 1.15), tw = bold.widthOfTextAtSize(String(p.num), fs);
         this._annot(doc, page, {
-          Subtype: 'FreeText', Rect: [cx - r, cy - r, cx + r, cy + r], Contents: String(p.num), DA: `/HeBo ${fs.toFixed(2)} Tf 0.84 0.157 0.157 rg`, Q: 1,
+          Subtype: 'FreeText', Rect: [cx - rx, cy - r, cx + rx, cy + r], Contents: String(p.num), DA: `/HeBo ${fs.toFixed(2)} Tf 0.84 0.157 0.157 rg`, Q: 1,
           BS: { W: 0 }, T: 'Projex Partners', Subj: 'Photo number', NM: `pm-${p.id}-n`
-        }, `BT /HeBo ${fs.toFixed(2)} Tf 0.84 0.157 0.157 rg ${(r - tw / 2).toFixed(2)} ${(r - fs * 0.35).toFixed(2)} Td (${String(p.num)}) Tj ET`, [0, 0, 2 * r, 2 * r], { Font: { HeBo: bold.ref } });
+        }, `BT /HeBo ${fs.toFixed(2)} Tf 0.84 0.157 0.157 rg ${(rx - tw / 2).toFixed(2)} ${(r - fs * 0.35).toFixed(2)} Td (${String(p.num)}) Tj ET`, [0, 0, 2 * rx, 2 * r], { Font: { HeBo: bold.ref } });
         if (p.dir != null) {
           const a = p.dir * Math.PI / 180, dx = Math.sin(a), dy = Math.cos(a); // pdf y is up
-          const x1 = moved ? ax : cx + dx * r, y1 = moved ? ay : cy + dy * r, x2 = (moved ? ax : cx) + dx * (r + Ln), y2 = (moved ? ay : cy) + dy * (r + Ln);
+          const e = 1 / Math.hypot(dx / rx, dy / r); // distance from the centre to the edge of the oval along the arrow
+          const x1 = moved ? ax : cx + dx * e, y1 = moved ? ay : cy + dy * e, x2 = moved ? ax + dx * (r + Ln) : cx + dx * (e + Ln), y2 = moved ? ay + dy * (r + Ln) : cy + dy * (e + Ln);
           const pad = 6, bx0 = Math.min(x1, x2) - pad, by0 = Math.min(y1, y2) - pad, bx1 = Math.max(x1, x2) + pad, by1 = Math.max(y1, y2) + pad;
           const hl = r * 0.95, hw = r * 0.5, hx = -dy, hy = dx;
           const L = (X, Y) => `${(X - bx0).toFixed(2)} ${(Y - by0).toFixed(2)}`;
@@ -328,20 +330,20 @@ const Maps = {
   _spread(ms, r, Ln) {
     const arr = ms.map(m => { const a = m.p.dir == null ? null : m.p.dir * Math.PI / 180; return a == null ? [] : [-0.45, 0, 0.35, 0.7, 1].map(f => [m.x + Math.sin(a) * (r + Ln * f), m.y + Math.cos(a) * (r + Ln * f), f < 0.3]); });
     ms.forEach(m => { m.lx = m.x; m.ly = m.y; });
-    const gap = r * 2 + 1.2;
+    const gapOf = (a, b) => Math.max(a.rx || r, b.rx || r) + r + 1.2;
     for (let it = 0; it < 120; it++) {
       let hit = false;
       for (let i = 0; i < ms.length; i++) {
         const a = ms[i];
         for (let j = i + 1; j < ms.length; j++) {
-          const b = ms[j]; let dx = b.lx - a.lx, dy = b.ly - a.ly, d = Math.hypot(dx, dy);
+          const b = ms[j], gap = gapOf(a, b); let dx = b.lx - a.lx, dy = b.ly - a.ly, d = Math.hypot(dx, dy);
           if (d >= gap) continue;
           hit = true; if (d < 0.01) { const t = (i * 2.4 + j) % 6.283; dx = Math.cos(t); dy = Math.sin(t); d = 1; }
           const push = (gap - d) / 2 + 0.05; a.lx -= dx / d * push; a.ly -= dy / d * push; b.lx += dx / d * push; b.ly += dy / d * push;
         }
         for (let j = 0; j < ms.length; j++) for (const [qx, qy, near] of arr[j]) {
           if (near && j === i) continue; // the start of its own arrow sits under its own circle
-          let dx = a.lx - qx, dy = a.ly - qy, d = Math.hypot(dx, dy), need = r + 1.5;
+          let dx = a.lx - qx, dy = a.ly - qy, d = Math.hypot(dx, dy), need = (a.rx || r) + 1.5;
           if (d >= need) continue;
           hit = true; if (d < 0.01) { dx = 1; dy = 0; d = 1; }
           a.lx += dx / d * (need - d); a.ly += dy / d * (need - d);
@@ -417,9 +419,9 @@ const Maps = {
     page.drawText('N', { x: n[0] - 3.5, y: n[1] - 3.5, size: 9, font: bold });
   }
 };
-function circlePath(cx, cy, r) {
-  const k = 0.5523 * r;
-  return `${cx + r} ${cy} m ${cx + r} ${cy + k} ${cx + k} ${cy + r} ${cx} ${cy + r} c ${cx - k} ${cy + r} ${cx - r} ${cy + k} ${cx - r} ${cy} c ${cx - r} ${cy - k} ${cx - k} ${cy - r} ${cx} ${cy - r} c ${cx + k} ${cy - r} ${cx + r} ${cy - k} ${cx + r} ${cy} c`;
+function circlePath(cx, cy, r, ry = r) {
+  const k = 0.5523 * r, q = 0.5523 * ry;
+  return `${cx + r} ${cy} m ${cx + r} ${cy + q} ${cx + k} ${cy + ry} ${cx} ${cy + ry} c ${cx - k} ${cy + ry} ${cx - r} ${cy + q} ${cx - r} ${cy} c ${cx - r} ${cy - q} ${cx - k} ${cy - ry} ${cx} ${cy - ry} c ${cx + k} ${cy - ry} ${cx + r} ${cy - q} ${cx + r} ${cy} c`;
 }
 function pdfDate() { const d = new Date(), p = n => String(n).padStart(2, '0'); return `D:${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; }
 function clip(s, n) { s = String(s || ''); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
