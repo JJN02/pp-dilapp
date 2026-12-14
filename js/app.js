@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v38 (14 Dec 2026)';
+const APP_VERSION = 'v39 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -39,6 +39,8 @@ function pdfScales(b, sheets) {
     const s = sheet(`<h3>Plan scales (A3)</h3>
       <label class="f">Scale for the whole set</label>
       <select id="setsc">${optList(b.pdfScale || 'auto', `<option value="auto" ${!b.pdfScale || b.pdfScale === 'auto' ? 'selected' : ''}>Auto, same for all levels${common ? ` (1:${common})` : ''}</option><option value="fit" ${b.pdfScale === 'fit' ? 'selected' : ''}>Fit each sheet (scales differ)</option>`)}</select>
+      <label class="f" style="margin-top:10px">Photo marker size</label>
+      <select id="mks"><option value="small" ${b.markerSize !== 'normal' ? 'selected' : ''}>Small (best where photos are close together)</option><option value="normal" ${b.markerSize === 'normal' ? 'selected' : ''}>Normal</option></select>
       <div id="rows" style="margin-top:10px"></div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-a="no">Cancel</button><button class="btn pri" data-a="ok">Make PDF</button></div>`, { onClose: () => res(false) });
     const draw = () => {
@@ -53,6 +55,7 @@ function pdfScales(b, sheets) {
       $$('[data-fix]', s).forEach(el => el.onclick = async e => { e.preventDefault(); const pl = sheets[+el.dataset.fix].plan; pl.pdfScale = Maps.fitScale(pl); await save('plans', pl); draw(); });
     };
     $('#setsc', s).onchange = async e => { b.pdfScale = e.target.value; await save('buildings', b); draw(); };
+    $('#mks', s).onchange = async e => { b.markerSize = e.target.value; await save('buildings', b); };
     draw();
     s.querySelector('[data-a=no]').onclick = () => { s.remove(); res(false); };
     s.querySelector('[data-a=ok]').onclick = () => {
@@ -773,6 +776,7 @@ function levelSheet(l) {
   const others = J().levels.filter(x => x.buildingId === l.buildingId && x.id !== l.id);
   const s = sheet(`<h2>${E(l.name)}</h2><label class="f">Level name</label><input type="text" id="ln" value="${E(l.name)}">
     ${l.planId ? `<label class="f">Use this level's plan as the typical plan for:</label><div class="list">${others.map(o => `<label class="it"><input type="checkbox" data-o="${o.id}" ${o.planId === l.planId ? 'checked' : ''}> ${E(o.name)}</label>`).join('')}</div>` : ''}
+    ${l.planId ? `<button class="btn block" data-a="det" style="margin-top:12px">Detail areas for the plans PDF${(l.details || []).length ? ` (${l.details.length})` : ''}</button><p class="muted" style="font-size:13px;margin:4px 0 0">Box a busy part of the plan: the PDF and Word report add a close-up sheet of it at a larger scale.</p>` : ''}
     <div class="row" style="margin-top:12px"><button class="btn red" data-a="del">Delete level</button><button class="btn" data-a="up">Move up</button><button class="btn pri grow" data-a="ok">Save</button></div>`);
   s.querySelector('[data-a=ok]').onclick = async () => {
     l.name = $('#ln', s).value.trim() || l.name; await save('levels', l);
@@ -780,12 +784,54 @@ function levelSheet(l) {
     const pl = planOf(l); if (pl) { pl.shared = J().levels.filter(x => x.planId === pl.id).length > 1; await save('plans', pl); }
     s.close(); render();
   };
+  const det = s.querySelector('[data-a=det]'); if (det) det.onclick = () => { s.close(); detailSheet(l); };
   s.querySelector('[data-a=up]').onclick = async () => { const lv = levelsOf(l.buildingId); const i = lv.findIndex(x => x.id === l.id); if (i > 0) { const o = lv[i - 1]; [o.order, l.order] = [l.order, o.order]; await save('levels', o); await save('levels', l); J().levels.sort((a, b) => a.order - b.order); number(); } s.close(); render(); };
   s.querySelector('[data-a=del]').onclick = async () => {
     const n = J().photos.filter(p => p.levelId === l.id).length;
     if (!(await ask(`Delete ${l.name}${n ? ` and its ${n} photos` : ''}?`, 'Delete', true))) return;
     for (const p of J().photos.filter(p => p.levelId === l.id)) await DB.del('photos', p.id);
     await DB.del('levels', l.id); await loadJob(S.pid); s.close(); render();
+  };
+}
+
+// detail areas: boxes on a level's plan that get their own close-up sheet in the plans PDF and Word Appendix A
+async function detailSheet(l) {
+  const plan = planOf(l); if (!plan) return toast('This level has no plan yet');
+  const D = (l.details || []).filter(d => d.planId === plan.id).map(d => ({ ...d }));
+  let cur = D.length ? 0 : -1;
+  const s = sheet(`<div class="shead"><button class="btn sm" data-a="x">Cancel</button><div class="grow" style="text-align:center"><b>Detail areas: ${E(l.name)}</b></div><button class="btn sm pri" data-a="ok">Save</button></div><div class="sbody" id="dbody"><div id="dv" style="flex:1;position:relative"></div></div><div class="sfoot" id="dfoot"></div>`, { full: true });
+  const img = await Maps.raster(plan);
+  const photos = J().photos.filter(p => p.levelId === l.id && photoPlanId(p, l) === plan.id);
+  const v = new Viewer($('#dv', s), {
+    hint: 'Tap Add detail area, then drag the two corner handles around the busy part of the plan. Each box becomes a close-up sheet in the plans PDF.',
+    draw: (svg, vv) => {
+      Maps.drawMarkersSVG(svg, vv, photos, { dim: true });
+      D.forEach((d, i) => {
+        const [x0, y0] = vv.toS(d.u0, d.v0), [x1, y1] = vv.toS(d.u1, d.v1), on = i === cur;
+        svgEl(svg, 'rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, fill: on ? 'rgba(0,93,170,.10)' : 'none', stroke: BLUE, 'stroke-width': on ? 3 : 2, 'stroke-dasharray': on ? '' : '8 5' });
+        svgEl(svg, 'text', { x: x0 + 6, y: y0 + 18, 'font-size': 15, 'font-weight': 700, fill: BLUE }, `Detail ${i + 1}`);
+        if (on) [[x0, y0], [x1, y1]].forEach(([x, y]) => svgEl(svg, 'circle', { cx: x, cy: y, r: 13, fill: '#fff', stroke: BLUE, 'stroke-width': 3 }));
+      });
+    },
+    handles: () => cur < 0 ? [] : [{ u: D[cur].u0, v: D[cur].v0 }, { u: D[cur].u1, v: D[cur].v1 }],
+    onHandleMove: (i, u, w) => { const d = D[cur]; u = Math.max(0, Math.min(1, u)); w = Math.max(0, Math.min(1, w)); if (i === 0) { d.u0 = Math.min(u, d.u1 - 0.02); d.v0 = Math.min(w, d.v1 - 0.02); } else { d.u1 = Math.max(u, d.u0 + 0.02); d.v1 = Math.max(w, d.v0 + 0.02); } },
+    onTap: (u, w) => { const i = D.findIndex(d => u >= d.u0 && u <= d.u1 && w >= d.v0 && w <= d.v1); if (i >= 0) { cur = i; foot(); v.redraw(); } }
+  });
+  v.setImage(img, plan.w, plan.h);
+  const foot = () => {
+    const n = d => photos.filter(p => p.u != null && p.u >= d.u0 && p.u <= d.u1 && p.v >= d.v0 && p.v <= d.v1).length;
+    $('#dfoot', s).innerHTML = `${D.map((d, i) => `<button class="btn sm ${i === cur ? 'pri' : ''}" data-d="${i}">Detail ${i + 1} <span style="font-weight:400">(${n(d)} photos)</span></button>`).join('')}
+      <span class="grow"></span>${cur >= 0 ? '<button class="btn sm red" data-a="rm">Remove</button>' : ''}<button class="btn sm" data-a="add">Add detail area</button>`;
+    $$('[data-d]', s).forEach(b => b.onclick = () => { cur = +b.dataset.d; foot(); v.redraw(); });
+    $('[data-a=add]', s).onclick = () => { D.push({ id: DB.uid(), planId: plan.id, u0: 0.35, v0: 0.35, u1: 0.65, v1: 0.65 }); cur = D.length - 1; foot(); v.redraw(); };
+    const rm = $('[data-a=rm]', s); if (rm) rm.onclick = () => { D.splice(cur, 1); cur = D.length - 1; foot(); v.redraw(); };
+  };
+  foot();
+  $('[data-a=x]', s).onclick = () => { v.destroy(); s.close(); };
+  $('[data-a=ok]', s).onclick = async () => {
+    l.details = [...(l.details || []).filter(d => d.planId !== plan.id), ...D.map(d => ({ id: d.id, planId: d.planId, u0: +d.u0.toFixed(4), v0: +d.v0.toFixed(4), u1: +d.u1.toFixed(4), v1: +d.v1.toFixed(4) }))];
+    if (!l.details.length) delete l.details;
+    await save('levels', l); v.destroy(); s.close(); render(); toast(D.length ? `${D.length} detail area${D.length > 1 ? 's' : ''} saved` : 'No detail areas');
   };
 }
 

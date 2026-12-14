@@ -169,18 +169,43 @@ const Maps = {
     const ctx = doc.context;
     const date = meta.date || new Date().toLocaleDateString('en-AU');
     const ini = s => (window.Staff && Staff.initials(s)) || String(s || '').split(/\s+/).filter(Boolean).map(x => x[0].toUpperCase()).join('');
-    let sheetNo = 0;
+    // each level sheet is followed by its detail sheets (close-ups of boxed areas, at a larger scale)
+    const all = [];
     for (const sh of sheets) {
+      const main = { ...sh, dets: [] }; all.push(main);
+      ((sh.level && sh.level.details) || []).filter(d => d.planId === sh.plan.id).forEach((d, i) => {
+        const ph = sh.photos.filter(p => p.u != null && p.u >= d.u0 && p.u <= d.u1 && p.v >= d.v0 && p.v <= d.v1);
+        if (!ph.length) return;
+        const ds = { ...sh, photos: ph, detail: d, detailNo: i + 1, level: { ...sh.level, name: `${sh.level.name} - Detail ${i + 1}` } };
+        main.dets.push(ds); all.push(ds);
+      });
+    }
+    all.forEach((x, i) => { x.no = i + 1; });
+    let sheetNo = 0;
+    for (const sh of all) {
       sheetNo++;
       const { plan, photos, building, level } = sh;
+      const dt = sh.detail;
       const page = doc.addPage([PW, PH]);
       if (tbPage) page.drawPage(tbPage, { x: 0, y: 0, width: PW, height: PH });
       const aw = FX1 - FX0, ah = FY1 - FY0;
-      const N = sh.scaleN && this.mPerPx(plan) ? sh.scaleN : null;
-      const k = N ? this.ptPerPx(plan, N) : Math.min(aw / plan.w, ah / plan.h);
-      const w = plan.w * k, h = plan.h * k, px = FX0 + (aw - w) / 2, py = FY0 + (ah - h) / 2;
-      const over = w > aw + 1 || h > ah + 1; // larger than the frame at this scale: crop to the frame
-      if (over) page.pushOperators(PDFLib.pushGraphicsState(), PDFLib.rectangle(FX0, FY0, aw, ah), PDFLib.clip(), PDFLib.endPath());
+      let N = sh.scaleN && this.mPerPx(plan) ? sh.scaleN : null, k, w, h, px, py, over, clip;
+      if (dt) {
+        // detail: the largest standard scale at which the boxed area fits the frame (no closer than 1:20)
+        const cw = (dt.u1 - dt.u0) * plan.w, ch = (dt.v1 - dt.v0) * plan.h;
+        N = null;
+        if (this.mPerPx(plan)) for (const n of this.SCALES) { const kk = this.ptPerPx(plan, n); if (cw * kk <= aw * 0.96 && ch * kk <= ah * 0.96) { N = n; break; } }
+        k = N ? this.ptPerPx(plan, N) : Math.min(aw * 0.96 / cw, ah * 0.96 / ch);
+        w = plan.w * k; h = plan.h * k;
+        px = FX0 + (aw - cw * k) / 2 - dt.u0 * w; py = FY0 + (ah - ch * k) / 2 - (1 - dt.v1) * h;
+        clip = [px + dt.u0 * w, py + (1 - dt.v1) * h, cw * k, ch * k]; over = true;
+      } else {
+        k = N ? this.ptPerPx(plan, N) : Math.min(aw / plan.w, ah / plan.h);
+        w = plan.w * k; h = plan.h * k; px = FX0 + (aw - w) / 2; py = FY0 + (ah - h) / 2;
+        over = w > aw + 1 || h > ah + 1; // larger than the frame at this scale: crop to the frame
+        clip = [FX0, FY0, aw, ah];
+      }
+      if (over) page.pushOperators(PDFLib.pushGraphicsState(), PDFLib.rectangle(...clip), PDFLib.clip(), PDFLib.endPath());
       let drawn = false;
       if (plan.kind === 'pdf' && plan.sourceId && plan.view) {
         try {
@@ -202,6 +227,15 @@ const Maps = {
         page.drawImage(im, { x: px, y: py, width: w, height: h, opacity: 0.75 });
       }
       if (over) page.pushOperators(PDFLib.popGraphicsState());
+      if (dt) page.drawRectangle({ x: clip[0], y: clip[1], width: clip[2], height: clip[3], borderColor: rgb(0, 0.365, 0.667), borderWidth: 1 });
+      // detail boxes on the level sheet, with the sheet number of each close-up
+      for (const ds of sh.dets || []) {
+        const d = ds.detail, bx = px + d.u0 * w, by = py + (1 - d.v1) * h, bw = (d.u1 - d.u0) * w, bh = (d.v1 - d.v0) * h;
+        page.drawRectangle({ x: bx, y: by, width: bw, height: bh, borderColor: rgb(0, 0.365, 0.667), borderWidth: 1.2, borderDashArray: [6, 3] });
+        const t = `DETAIL ${ds.detailNo} - SEE PL-${String(ds.no).padStart(2, '0')}`, tw = bold.widthOfTextAtSize(t, 7);
+        page.drawRectangle({ x: bx, y: by + bh, width: tw + 6, height: 10, color: rgb(1, 1, 1), opacity: 0.85 });
+        page.drawText(t, { x: bx + 3, y: by + bh + 2.5, size: 7, font: bold, color: rgb(0, 0.365, 0.667) });
+      }
       // north arrow (top right of frame) and scale bar (bottom left of frame)
       page.drawRectangle({ x: FX1 - 62, y: FY1 - 72, width: 58, height: 68, color: rgb(1, 1, 1), opacity: 0.85 });
       this._pdfNorth(page, FX1 - 33, FY1 - 42, 20, plan.north || 0, bold);
@@ -253,10 +287,15 @@ const Maps = {
       F(60, 74, meta.rev || P.rev || 'A', 7, false, 20); F(84, 74, date, 7, false, 46); F(135, 74, meta.revDesc || 'ISSUED WITH CONDITION REPORT', 7, false, 150); F(292, 74, ini(P.author), 7, false, 22);
       F(183, 19.5, new Date().toLocaleString('en-AU'), 5.5);
       // photo marker annotations
-      const r = Math.max(6.5, Math.min(10, Math.sqrt(w * h) / 75)), Ln = r * 1.9;
-      for (const p of photos) {
-        if (p.u == null) continue;
-        const cx = px + p.u * w, cy = py + (1 - p.v) * h;
+      const r = building.markerSize === 'normal' ? 7.5 : 5, Ln = r * 2.1;
+      const pos = this._spread(photos.filter(p => p.u != null).map(p => ({ p, x: px + p.u * w, y: py + (1 - p.v) * h })), r, Ln);
+      for (const m of pos) {
+        const p = m.p, ax = m.x, ay = m.y, cx = m.lx, cy = m.ly, moved = m.moved;
+        if (moved) { // leader line and dot from the exact spot to the moved number
+          const L = Math.hypot(cx - ax, cy - ay) || 1, ex = cx - (cx - ax) / L * r, ey = cy - (cy - ay) / L * r;
+          page.drawLine({ start: { x: ax, y: ay }, end: { x: ex, y: ey }, thickness: 0.6, color: rgb(0.84, 0.157, 0.157) });
+          page.drawCircle({ x: ax, y: ay, size: 1.4, color: rgb(0.84, 0.157, 0.157) });
+        }
         const desc = `Photo ${p.num}: ${p.description || ''}`.trim();
         this._annot(doc, page, {
           Subtype: 'Circle', Rect: [cx - r, cy - r, cx + r, cy + r], C: [0.84, 0.157, 0.157], IC: [1, 1, 1],
@@ -269,9 +308,9 @@ const Maps = {
         }, `BT /HeBo ${fs.toFixed(2)} Tf 0.84 0.157 0.157 rg ${(r - tw / 2).toFixed(2)} ${(r - fs * 0.35).toFixed(2)} Td (${String(p.num)}) Tj ET`, [0, 0, 2 * r, 2 * r], { Font: { HeBo: bold.ref } });
         if (p.dir != null) {
           const a = p.dir * Math.PI / 180, dx = Math.sin(a), dy = Math.cos(a); // pdf y is up
-          const x1 = cx + dx * r, y1 = cy + dy * r, x2 = cx + dx * (r + Ln), y2 = cy + dy * (r + Ln);
+          const x1 = moved ? ax : cx + dx * r, y1 = moved ? ay : cy + dy * r, x2 = (moved ? ax : cx) + dx * (r + Ln), y2 = (moved ? ay : cy) + dy * (r + Ln);
           const pad = 6, bx0 = Math.min(x1, x2) - pad, by0 = Math.min(y1, y2) - pad, bx1 = Math.max(x1, x2) + pad, by1 = Math.max(y1, y2) + pad;
-          const hl = 6.5, hw = 3.6, hx = -dy, hy = dx;
+          const hl = r * 0.95, hw = r * 0.5, hx = -dy, hy = dx;
           const L = (X, Y) => `${(X - bx0).toFixed(2)} ${(Y - by0).toFixed(2)}`;
           const ap = `q 0.84 0.157 0.157 RG 0.84 0.157 0.157 rg 1.6 w 1 J ${L(x1, y1)} m ${L(x2 - dx * hl * 0.6, y2 - dy * hl * 0.6)} l S ` +
             `${L(x2, y2)} m ${L(x2 - dx * hl + hx * hw, y2 - dy * hl + hy * hw)} l ${L(x2 - dx * hl - hx * hw, y2 - dy * hl - hy * hw)} l h f Q`;
@@ -284,6 +323,34 @@ const Maps = {
     }
     doc.catalog.set(PDFName.of('AcroForm'), ctx.obj({ Fields: [], DR: { Font: { Helv: font.ref, HeBo: bold.ref } }, DA: PDFLib.PDFString.of('/Helv 9 Tf 0 g') }));
     return await doc.save();
+  },
+  // move photo numbers apart where their circles would overlap each other or the direction arrows (positions in points, y up)
+  _spread(ms, r, Ln) {
+    const arr = ms.map(m => { const a = m.p.dir == null ? null : m.p.dir * Math.PI / 180; return a == null ? [] : [-0.45, 0, 0.35, 0.7, 1].map(f => [m.x + Math.sin(a) * (r + Ln * f), m.y + Math.cos(a) * (r + Ln * f), f < 0.3]); });
+    ms.forEach(m => { m.lx = m.x; m.ly = m.y; });
+    const gap = r * 2 + 1.2;
+    for (let it = 0; it < 120; it++) {
+      let hit = false;
+      for (let i = 0; i < ms.length; i++) {
+        const a = ms[i];
+        for (let j = i + 1; j < ms.length; j++) {
+          const b = ms[j]; let dx = b.lx - a.lx, dy = b.ly - a.ly, d = Math.hypot(dx, dy);
+          if (d >= gap) continue;
+          hit = true; if (d < 0.01) { const t = (i * 2.4 + j) % 6.283; dx = Math.cos(t); dy = Math.sin(t); d = 1; }
+          const push = (gap - d) / 2 + 0.05; a.lx -= dx / d * push; a.ly -= dy / d * push; b.lx += dx / d * push; b.ly += dy / d * push;
+        }
+        for (let j = 0; j < ms.length; j++) for (const [qx, qy, near] of arr[j]) {
+          if (near && j === i) continue; // the start of its own arrow sits under its own circle
+          let dx = a.lx - qx, dy = a.ly - qy, d = Math.hypot(dx, dy), need = r + 1.5;
+          if (d >= need) continue;
+          hit = true; if (d < 0.01) { dx = 1; dy = 0; d = 1; }
+          a.lx += dx / d * (need - d); a.ly += dy / d * (need - d);
+        }
+      }
+      if (!hit) break;
+    }
+    ms.forEach(m => { m.moved = Math.hypot(m.lx - m.x, m.ly - m.y) > r * 0.35; if (!m.moved) { m.lx = m.x; m.ly = m.y; } });
+    return ms;
   },
   _safe(t) { return String(t).replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[^\x20-\x7E]/g, '-'); },
   _w(t, size, b) { return (b ? this._fonts.HeBo : this._fonts.Helv).widthOfTextAtSize(this._safe(t), size); },
