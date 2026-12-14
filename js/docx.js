@@ -201,9 +201,11 @@ const Docx = (() => {
     for (const l of levels) {
       const lp = photosAll.filter(p => p.levelId === l.id);
       if (!lp.length) continue;
-      rec += first ? '' : para('', { pageBreakBefore: true, spacing: [0, 0], size: 2 });
+      // the level heading starts each level on a new page; it sits above the table (not in an extra empty paragraph), so it takes no extra
+      // height and cannot leave a blank page between levels
+      rec += para(run(`${building.name} - ${l.name}`, { bold: true, color: '005DAA', size: 11 }), { keepNext: true, pageBreakBefore: !first, spacing: [0, 200] });
       first = false;
-      const rows = [{ spanRow: true, xml: para(run(`${building.name} - ${l.name}`, { bold: true, color: '005DAA', size: 11 }), { keepNext: true, spacing: [0, 200] }) }];
+      const rows = [];
       for (let i = 0; i < lp.length; i += perRow) {
         const row = [];
         for (let j = 0; j < perRow; j++) {
