@@ -109,8 +109,8 @@ const Docx = (() => {
     ]);
     const zip = await JSZip.loadAsync(tplBuf);
     const pkg = new Pkg(zip);
-    const levels = job.levels.filter(l => l.buildingId === building.id).sort((a, b) => a.order - b.order);
-    const photosAll = job.photos.filter(p => p.buildingId === building.id && p.include !== false).sort((a, b) => a.num - b.num);
+    const levels = job.levels.filter(l => l.buildingId === building.id && !l.noReport).sort((a, b) => a.order - b.order); // unticked "In report" levels are left out
+    const photosAll = job.photos.filter(p => p.buildingId === building.id && p.include !== false && !(job.levels.find(l => l.id === p.levelId) || {}).noReport).sort((a, b) => a.num - b.num);
     const T = Report.tokens(project, building, levels, photosAll);
     const fill = s => Report.fill(s, T);
 

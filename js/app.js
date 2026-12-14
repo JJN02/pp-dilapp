@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v35 (14 Dec 2026)';
+const APP_VERSION = 'v36 (14 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -126,7 +126,7 @@ async function loadJob(pid) {
 }
 function number() {
   const J = S.job; if (!J) return;
-  const lo = new Map(J.levels.map(l => [l.id, l.order]));
+  const lo = new Map(J.levels.map(l => [l.id, (l.noReport ? 1e6 : 0) + (l.order ?? 0)]));
   for (const b of J.buildings) {
     const ps = J.photos.filter(p => p.buildingId === b.id).sort((x, y) => (lo.get(x.levelId) ?? 0) - (lo.get(y.levelId) ?? 0) || (x.seq ?? 0) - (y.seq ?? 0) || String(x.takenAt).localeCompare(String(y.takenAt)));
     if (!b.numLock) { ps.forEach((p, i) => { p.num = i + 1; }); continue; }
@@ -150,6 +150,9 @@ const planOf = l => l && J().plans.find(p => p.id === l.planId);
 const photoPlanId = (p, l) => Maps.photoPlanId(p, l || lById(p.levelId));
 const levelSheets = (l, photos) => Maps.levelSheets(J(), l, photos);
 const levelsOf = bid => J().levels.filter(l => l.buildingId === bid).sort((a, b) => a.order - b.order);
+// levels ticked "In report" on the Buildings tab, and the photos that go in the report
+const repLevels = bid => levelsOf(bid).filter(l => !l.noReport);
+const repPhotos = bid => { const off = new Set(J().levels.filter(l => l.noReport).map(l => l.id)); return J().photos.filter(p => p.buildingId === bid && p.include !== false && !off.has(p.levelId)); };
 
 /* ---------- shell ---------- */
 const main = $('#main');
@@ -671,7 +674,7 @@ function renderPlans() {
       <div class="row" style="margin-top:10px"><button class="btn sm grow" data-a="shareSetup">Share job setup to team</button><button class="btn sm grow" data-a="sendMine">Send my photos to lead</button><button class="btn sm grow" data-a="imp" style="line-height:1.15">Import file<br><span class="muted" style="font-size:11px;font-weight:400">Backups, team photos, job setups or polished wording</span></button></div></div>
     ${j.buildings.map(b => `<div class="card"><div class="row"><h3 class="grow">${E(b.name)}</h3><button class="btn sm" data-eb="${b.id}">Edit</button></div>
       <div class="muted">${E(b.address || '')}</div>
-      <div class="list">${levelsOf(b.id).map(l => { const pl = planOf(l); const n = j.photos.filter(p => p.levelId === l.id).length; return `<div class="it"><div class="grow"><b>${E(l.name)}</b> <span class="muted">${n} photo${n === 1 ? '' : 's'}</span><div class="row" style="gap:4px;margin-top:3px">${pl ? `<span class="pill ok">plan</span>${pl.scale ? '<span class="pill ok">scaled</span>' : '<span class="pill warn">no scale</span>'}${pl.shared ? '<span class="pill">typical</span>' : ''}` : '<span class="pill warn">no plan</span>'}${l.assignee ? `<span class="pill">${E(l.assignee)}</span>` : ''}</div></div>
+      <div class="list">${levelsOf(b.id).map(l => { const pl = planOf(l); const n = j.photos.filter(p => p.levelId === l.id).length; return `<div class="it"${l.noReport ? ' style="opacity:.55"' : ''}><label title="Include this level and its photos in the report" style="display:flex;flex-direction:column;align-items:center;font-size:10px;color:#667;margin-right:4px;opacity:1"><input type="checkbox" data-inr="${l.id}" ${l.noReport ? '' : 'checked'} style="width:20px;height:20px;margin:0">In report</label><div class="grow"><b>${E(l.name)}</b> <span class="muted">${n} photo${n === 1 ? '' : 's'}</span>${l.noReport ? ' <span class="pill warn">not in report</span>' : ''}<div class="row" style="gap:4px;margin-top:3px">${pl ? `<span class="pill ok">plan</span>${pl.scale ? '<span class="pill ok">scaled</span>' : '<span class="pill warn">no scale</span>'}${pl.shared ? '<span class="pill">typical</span>' : ''}` : '<span class="pill warn">no plan</span>'}${l.assignee ? `<span class="pill">${E(l.assignee)}</span>` : ''}</div></div>
         <button class="btn sm" data-pl="${l.id}">Plan</button><button class="btn sm" data-el="${l.id}">⋯</button></div>`; }).join('') || '<div class="muted" style="padding:8px 0">No levels yet.</div>'}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm" data-al="${b.id}">Add levels</button><button class="btn sm" data-asg="${b.id}">Assign levels to people</button></div></div>`).join('')}
     <button class="btn pri block" data-a="addB">Add building</button>
@@ -686,6 +689,13 @@ function renderPlans() {
   $$('[data-asg]', main).forEach(x => x.onclick = () => assignSheet(bById(x.dataset.asg)));
   $$('[data-pl]', main).forEach(x => x.onclick = () => planWizard(lById(x.dataset.pl)));
   $$('[data-el]', main).forEach(x => x.onclick = () => levelSheet(lById(x.dataset.el)));
+  $$('[data-inr]', main).forEach(x => x.onchange = async () => {
+    const l = lById(x.dataset.inr), n = j.photos.filter(p => p.levelId === l.id).length;
+    if (!x.checked && n && !(await ask(`${l.name} has ${n} photo${n === 1 ? '' : 's'}. Leave this level and its photos out of the report? Nothing is deleted, and you can tick it again at any time.`, 'Leave out'))) { x.checked = true; return; }
+    if (x.checked) delete l.noReport; else l.noReport = true;
+    await save('levels', l); number(); render();
+    toast(x.checked ? `${l.name} is in the report` : `${l.name} left out of the report`);
+  });
 }
 function teamSheet() {
   const P = J().project;
@@ -1176,7 +1186,7 @@ function renderReport() {
     $('#rb').onchange = e => { S.repB = e.target.value; render(); };
     $$('[data-bf]', main).forEach(i => i.onchange = async () => { b[i.dataset.bf] = i.value; await save('buildings', b); });
     const dr = $('#draft'); if (dr) dr.onclick = async () => {
-      const lv = levelsOf(b.id), ps = j.photos.filter(p => p.buildingId === b.id && p.include !== false).sort((x, y) => x.num - y.num);
+      const lv = repLevels(b.id), ps = repPhotos(b.id).sort((x, y) => x.num - y.num);
       if (!ps.length) return toast('No photos yet');
       if ((b.observations || b.conclusions) && !(await ask('Replace the text already in these boxes?', 'Replace'))) return;
       busy('Drafting report text');
@@ -1194,7 +1204,7 @@ function renderReport() {
     $('#mkDoc').onclick = async () => {
       if (!(await exportCheck(b, 'Word report'))) return;
       // every box in the schedule of photographs should be filled: flag photos missing a rating, description or element
-      const miss = j.photos.filter(p => p.buildingId === b.id && p.include !== false && (!p.condition || !String(p.description || '').trim() || !p.element)).sort((x, y) => x.num - y.num);
+      const miss = repPhotos(b.id).filter(p => (!p.condition || !String(p.description || '').trim() || !p.element)).sort((x, y) => x.num - y.num);
       if (miss.length && !(await ask(`${miss.length} photo${miss.length > 1 ? 's are' : ' is'} missing a condition rating, description or element (photo ${miss.slice(0, 12).map(p => p.num).join(', ')}${miss.length > 12 ? '…' : ''}). Those boxes will show "Not rated", "No description recorded." or "General". Make the report anyway?`, 'Make report'))) return;
       await freezeLocked();
       busy('Building Word report');
@@ -1203,7 +1213,7 @@ function renderReport() {
     };
     $('#mkPdf').onclick = async () => {
       await freezeLocked();
-      const sheets = levelsOf(b.id).flatMap(l => levelSheets(l, j.photos.filter(p => p.levelId === l.id && p.include !== false)).map(x => ({ building: b, ...x }))).filter(x => x.photos.length);
+      const sheets = repLevels(b.id).flatMap(l => levelSheets(l, j.photos.filter(p => p.levelId === l.id && p.include !== false)).map(x => ({ building: b, ...x }))).filter(x => x.photos.length);
       if (!sheets.length) return toast('No levels with a plan and photos yet');
       if (!(await pdfScales(b, sheets))) return;
       busy('Building photo plans');
@@ -1236,7 +1246,7 @@ function weatherToggle(v, w) {
 /* ---------- wording round trip (polish outside the app, then re-import) ---------- */
 function exportWording(b) {
   const j = J(), P = j.project;
-  const T = Report.tokens(P, b, levelsOf(b.id), j.photos.filter(p => p.buildingId === b.id));
+  const T = Report.tokens(P, b, repLevels(b.id), repPhotos(b.id));
   const data = {
     app: 'pp-dilapp-wording', version: 1, projectId: P.id, buildingId: b.id, building: b.name, address: b.address || P.address || '', client: P.client || '', site: P.site || '',
     inspectionDate: P.inspectionDate || '', reportType: P.reportType || '', exportedAt: now(),
@@ -1244,10 +1254,10 @@ function exportWording(b) {
     building_facts: { storeys: b.storeys || '', age: b.age || '', construction: b.construction || '', weather: P.weather || '' },
     sections: {
       intro: Report.fill(b.intro || P.intro || Report.DEFAULTS.intro, T), description: b.description || Report.fill(Report.DEFAULTS.description, T),
-      observations: b.observations || Report.autoObservations(b, levelsOf(b.id), j.photos.filter(p => p.buildingId === b.id && p.include !== false).sort((x, y) => x.num - y.num)),
+      observations: b.observations || Report.autoObservations(b, repLevels(b.id), repPhotos(b.id).sort((x, y) => x.num - y.num)),
       conclusions: b.conclusions || Report.fill(Report.DEFAULTS.conclusions, T)
     },
-    photos: j.photos.filter(p => p.buildingId === b.id).sort((x, y) => x.num - y.num).map(p => ({ id: p.id, photo: p.num, level: (lById(p.levelId) || {}).name, element: p.element || '', condition: p.condition || '', include: p.include !== false, inspector: p.inspector || '', as_dictated: p.raw || p.description || '', description: p.description || '', caption: p.caption || '' }))
+    photos: (() => { const off = new Set(j.levels.filter(l => l.noReport).map(l => l.id)); return j.photos.filter(p => p.buildingId === b.id && !off.has(p.levelId)); })().sort((x, y) => x.num - y.num).map(p => ({ id: p.id, photo: p.num, level: (lById(p.levelId) || {}).name, element: p.element || '', condition: p.condition || '', include: p.include !== false, inspector: p.inspector || '', as_dictated: p.raw || p.description || '', description: p.description || '', caption: p.caption || '' }))
   };
   shareFile(new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' }), fname(`${b.name} - wording ${todayISO()}.json`), '<p class="muted">Upload this to Claude in your project with "polish the wording", then import the file Claude gives back.</p>');
 }
