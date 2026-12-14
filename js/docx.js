@@ -52,7 +52,8 @@ const Docx = (() => {
       ? '<w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders>'
       : '<w:tblBorders><w:top w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/><w:left w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/><w:bottom w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/><w:right w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="A6A6A6"/></w:tblBorders>';
     const tw = widths.reduce((a, b) => a + b, 0);
-    let x = `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${tw}" w:type="dxa"/>${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="80" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
+    const lr = o.cellLR ?? 80;
+    let x = `<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="${tw}" w:type="dxa"/>${o.indent ? `<w:tblInd w:w="${o.indent}" w:type="dxa"/>` : ''}${borders}<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="${lr}" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="${lr}" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr><w:tblGrid>${widths.map(w => `<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
     rows.forEach((r, i) => {
       const hdr = o.header && i === 0;
       if (r && r.spanRow) { x += `<w:tr><w:trPr><w:cantSplit/></w:trPr>${cell(r.xml, tw, { span: widths.length })}</w:tr>`; return; }
@@ -196,8 +197,10 @@ const Docx = (() => {
 
     let rec = '';
     const perRow = opts.perRow || project.perRow || 2;
-    const TW = 10205, colW = Math.floor(TW / perRow);
-    const boxW = perRow === 1 ? 15.5 : 8.6, boxH = perRow === 1 ? 11.5 : 7.0;
+    // 2 per row: the photo table reaches 6 mm into each side margin and the cells have thin padding, so photos are as large as a
+    // 2 x 2 page allows (landscape about 9.5 cm wide, portrait up to 9.8 cm tall)
+    const OUT = perRow === 1 ? 0 : 340, TW = 10205 + 2 * OUT, colW = Math.floor(TW / perRow), LR = perRow === 1 ? 80 : 40;
+    const boxW = perRow === 1 ? 15.5 : (colW - 2 * LR) / 567 - 0.05, boxH = perRow === 1 ? 11.5 : 9.8;
     let first = true, done = 0;
     for (const l of levels) {
       const lp = photosAll.filter(p => p.levelId === l.id);
@@ -227,7 +230,7 @@ const Docx = (() => {
         }
         rows.push(row);
       }
-      rec += table(Array(perRow).fill(colW), rows, { noBorders: true, vAlign: 'top' });
+      rec += table(Array(perRow).fill(colW), rows, { noBorders: true, vAlign: 'top', indent: -OUT, cellLR: LR });
     }
     if (!rec) rec = B('No photographs recorded.');
     appx.push({ title: 'Photographic Record', content: rec });
