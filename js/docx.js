@@ -20,6 +20,7 @@ const Docx = (() => {
     let rpr = '';
     if (o.bold) rpr += '<w:b/>';
     if (o.italic) rpr += '<w:i/>';
+    if (o.underline) rpr += '<w:u w:val="single"/>';
     if (o.color) rpr += `<w:color w:val="${o.color}"/>`;
     if (o.size) rpr += `<w:sz w:val="${o.size * 2}"/><w:szCs w:val="${o.size * 2}"/>`;
     const parts = String(text ?? '').split('\n');
@@ -40,6 +41,10 @@ const Docx = (() => {
   const Bul = t => para(run(t), { style: 'BulletList1' });
   function paras(text) { return String(text || '').split(/\n\s*\n/).map(s => s.trim()).filter(Boolean).map(s => B(s)).join(''); }
 
+  // internal links (bookmarks) between the schedule of photographs and Appendix B; they also work in a PDF saved from Word
+  let bmId = 9000;
+  function bookmark(name, xml) { const id = ++bmId; return `<w:bookmarkStart w:id="${id}" w:name="${name}"/>${xml}<w:bookmarkEnd w:id="${id}"/>`; }
+  function link(anchor, runXml) { return `<w:hyperlink w:anchor="${anchor}" w:history="1">${runXml}</w:hyperlink>`; }
   function cell(content, w, o = {}) {
     let tcpr = `<w:tcW w:w="${w}" w:type="dxa"/>`;
     if (o.fill) tcpr += `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>`;
@@ -93,8 +98,9 @@ const Docx = (() => {
     { key: 'reasonable', label: 'Reasonable', fill: 'E6F2C8', ink: '3E5A12', action: 'No action required' },
     { key: 'minor', label: 'Minor', fill: 'FFF2A8', ink: '6D5A00', action: 'Monitor' },
     { key: 'moderate', label: 'Moderate', fill: 'FFC98A', ink: '7A3E00', action: 'Action required' },
-    { key: 'major', label: 'Major', fill: 'F4A6A6', ink: '8B0000', action: 'Action required' }];
-  function rating(c) { let k = String(c || '').trim().split(/\s+/)[0].toLowerCase(); if (k === 'significant') k = 'major'; return RATINGS.find(r => r.key === k) || null; }
+    { key: 'major', label: 'Major', fill: 'F4A6A6', ink: '8B0000', action: 'Action required' },
+    { key: 'na', label: 'NA', fill: 'EDEFF2', ink: '4A4F55', action: 'Not applicable' }];
+  function rating(c) { let k = String(c || '').trim().split(/\s+/)[0].toLowerCase(); if (k === 'significant') k = 'major'; if (k === 'n/a') k = 'na'; return RATINGS.find(r => r.key === k) || null; }
   function fitBox(w, h, bw, bh) { const k = Math.min(bw / w, bh / h); return [w * k, h * k]; }
 
   // A3 landscape, no margins, blank header and footer (the sheet carries its own title block and border)
@@ -138,12 +144,13 @@ const Docx = (() => {
       const rows = [['Photo', 'Location', 'Element', 'Observation', 'Condition', 'Action']];
       for (const p of photosAll) {
         const lv = levels.find(l => l.id === p.levelId), r = rating(p.condition);
-        rows.push([{ text: String(p.num), align: 'center' }, lv ? lv.name : '', p.element || 'General', p.description || 'No description recorded.',
+        const numXml = para(bookmark(`tbl_${p.num}`, link(`ph_${p.num}`, run(String(p.num), { size: 9, color: '0563C1', underline: true }))), { spacing: [20, 20], align: 'center' });
+        rows.push([{ xml: numXml }, lv ? lv.name : '', p.element || 'General', p.description || 'No description recorded.',
           { text: r ? r.label : 'Not rated', fill: r ? r.fill : 'F2F2F2', bold: !!r, color: r ? r.ink : '6D7278', align: 'center' },
           { text: r ? r.action : 'To be rated', align: 'left', color: r ? undefined : '6D7278' }]);
       }
       body += table([780, 1450, 1250, 3975, 1250, 1500], rows, { header: true });
-      body += B('Condition ratings: Good and Reasonable, no action required. Minor, monitor at the next inspection. Moderate and Major, action required (repair or further investigation).', { italic: true, size: 8 });
+      body += B('Condition ratings: Good and Reasonable, no action required. Minor, monitor at the next inspection. Moderate and Major, action required (repair or further investigation). NA, general view, not rated. Click a photo number to go to the photograph, and click the photo number under a photograph to come back to this table.', { italic: true, size: 8 });
     }
     body += H(1, 'Conclusions') + paras(fill(building.conclusions || project.conclusions || Report.DEFAULTS.conclusions));
     body += B('');
@@ -223,8 +230,8 @@ const Docx = (() => {
             const jb = await reportJpeg(pb);
             im = jb ? para(pkg.image(jb, 'jpeg', w, h), { align: 'center', keepNext: true, spacing: [0, 60] }) : para(run('[Image not available on this device]', { size: 9, color: 'D62828' }), { align: 'center', keepNext: true, spacing: [600, 600] });
           }
-          const meta = [l.name, p.element, String(p.condition || '').replace(/^Significant/i, 'Major'), p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
-          const cap = para(run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }) + run((p.caption || p.description) ? `: ${p.caption || p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })
+          const meta = [l.name, p.element, /^n\/?a$/i.test(p.condition || '') ? '' : String(p.condition || '').replace(/^Significant/i, 'Major'), p.dir != null && job.plans.find(x => x.id === Maps.photoPlanId(p, l)) ? 'looking ' + Maps.compassName(Maps.bearingFromScreen(job.plans.find(x => x.id === Maps.photoPlanId(p, l)), p.dir)).replace(/^N$/, 'north').replace(/^S$/, 'south').replace(/^E$/, 'east').replace(/^W$/, 'west') : ''].filter(Boolean).join('  |  ');
+          const cap = para(bookmark(`ph_${p.num}`, link(`tbl_${p.num}`, run(`Photo ${p.num}`, { bold: true, color: 'D62828', size: 9 }))) + run((p.caption || p.description) ? `: ${p.caption || p.description}` : '', { size: 9 }), { spacing: [0, 20], align: 'center' })
             + para(run(meta, { size: 7.5, color: '6D7278' }), { spacing: [0, 240], align: 'center' });
           row.push(im + cap);
         }

@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v46 (14 Dec 2026)';
+const APP_VERSION = 'v47 (15 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -1375,7 +1375,7 @@ function exportWording(b) {
   const data = {
     app: 'pp-dilapp-wording', version: 1, projectId: P.id, buildingId: b.id, building: b.name, address: b.address || P.address || '', client: P.client || '', site: P.site || '',
     inspectionDate: P.inspectionDate || '', reportType: P.reportType || '', exportedAt: now(),
-    instructions: 'Concise, factual, third-person Australian engineering language in one consistent voice. Less is more: cover the key points only and never repeat what the schedule of photographs already records. Keep facts, photo numbers and ids unchanged. Photo "condition" may be set or corrected to one of Good, Reasonable, Minor defect, Moderate defect or Major defect where the photo and dictation support it, and "element" may be corrected; both are imported back into the app. Photo "description" (schedule of photographs): one or two brief sentences giving the element, location and defect with its extent (e.g. crack width and length). Photo "caption" (under the photo): a concise subject label of about 3 to 8 words, e.g. "Ceiling crack, Bedroom 1"; never the condition rating, direction of view or level, which already print under each photo. Building description: two or three short sentences from building_facts and what the photos in the Word draft show (form, storeys, main construction, setting); no address repeat, no photo-by-photo detail. Observations: brief, a short overall summary then at most a sentence or two per area on the main defect types and any notable items, with photo numbers in brackets; do not list every photo. Conclusions: brief and specific to what was found (main defect types, typical crack widths, any moderate or major items), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
+    instructions: 'Concise, factual, third-person Australian engineering language in one consistent voice. Less is more: cover the key points only and never repeat what the schedule of photographs already records. Keep facts, photo numbers and ids unchanged. Photo "condition" may be set or corrected to one of Good, Reasonable, Minor defect, Moderate defect, Major defect or NA (general views that are not rated) where the photo and dictation support it, and "element" may be corrected; both are imported back into the app. Photo "description" (schedule of photographs): one or two brief sentences giving the element, location and defect with its extent (e.g. crack width and length). Photo "caption" (under the photo): a concise subject label of about 3 to 8 words, e.g. "Ceiling crack, Bedroom 1"; never the condition rating, direction of view or level, which already print under each photo. Building description: two or three short sentences from building_facts and what the photos in the Word draft show (form, storeys, main construction, setting); no address repeat, no photo-by-photo detail. Observations: brief, a short overall summary then at most a sentence or two per area on the main defect types and any notable items, with photo numbers in brackets; do not list every photo. Conclusions: brief and specific to what was found (main defect types, typical crack widths, any moderate or major items), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
     building_facts: { storeys: b.storeys || '', age: b.age || '', construction: b.construction || '', weather: P.weather || '' },
     sections: {
       intro: Report.fill(b.intro || P.intro || Report.DEFAULTS.intro, T), description: b.description || Report.fill(Report.DEFAULTS.description, T),
@@ -1398,7 +1398,7 @@ async function importWording(file) {
     await save('buildings', b);
     let n = 0, nc = 0, ne = 0;
     // condition ratings and elements come back too (only recognised ratings; a blank value leaves the photo as it is)
-    const cond = c => { const k = String(c || '').trim().split(/\s+/)[0].toLowerCase(); return { good: 'Good', reasonable: 'Reasonable', minor: 'Minor defect', moderate: 'Moderate defect', major: 'Major defect', significant: 'Major defect' }[k] || null; };
+    const cond = c => { const k = String(c || '').trim().split(/\s+/)[0].toLowerCase(); return { good: 'Good', reasonable: 'Reasonable', minor: 'Minor defect', moderate: 'Moderate defect', major: 'Major defect', significant: 'Major defect', na: 'NA', 'n/a': 'NA', not: 'NA' }[k] || null; };
     for (const x of d.photos || []) {
       const p = J().photos.find(q => q.id === x.id); if (!p) continue;
       let ch = false;

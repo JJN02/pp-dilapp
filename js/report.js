@@ -21,7 +21,7 @@ This report has been prepared solely for the use of {client}. Projex Partners do
 This report is a record of the condition of the building at a point in time and provides a reference for future comparison in qualitative terms. Monitoring of the defects recorded, in particular existing cracking adjacent to the construction site, is recommended for the duration of the adjacent works.`
   },
   ELEMENTS: ['Wall', 'Floor / slab', 'Ceiling / soffit', 'Column', 'Beam', 'Facade', 'Window / glazing', 'Roof', 'Stair', 'Balustrade', 'Paving / footpath', 'Kerb / road', 'Retaining wall', 'Fence / boundary', 'Services', 'General view'],
-  CONDITIONS: ['Good', 'Reasonable', 'Minor defect', 'Moderate defect', 'Major defect'],
+  CONDITIONS: ['Good', 'Reasonable', 'Minor defect', 'Moderate defect', 'Major defect', 'NA'],
   CONSTRUCTION: ['Domestic timber frame with lightweight cladding', 'Brick veneer (timber frame)', 'Double brick', 'Concrete block masonry', 'Reinforced concrete frame with masonry infill', 'Reinforced concrete frame with precast panels', 'Reinforced concrete frame with lightweight cladding', 'Steel portal frame', 'Timber frame on suspended timber floor', 'Concrete slab on ground with timber frame'],
   AGES: ['Pre-1950', '1950s to 1970s', '1980s to 1990s', '2000s', '2010s', 'Less than 10 years', 'Less than 5 years', 'New (under construction)'],
   WEATHER: ['Fine', 'Sunny', 'Overcast', 'Showers', 'Rain', 'Windy', 'Humid', 'Hot'],
@@ -64,7 +64,7 @@ This report is a record of the condition of the building at a point in time and 
     out.push(`A total of ${photos.length} photographs were recorded across ${lv.length} area${lv.length === 1 ? '' : 's'} of ${this.theName(building.name)} (${lv.map(l => l.name).join(', ')}). The observations for each area are summarised below and the individual defects are described in the schedule of photographs.`);
     for (const l of lv) {
       const ps = photos.filter(p => p.levelId === l.id);
-      const byCond = {}; ps.forEach(p => { const c = p.condition || 'Not rated'; byCond[c] = (byCond[c] || 0) + 1; });
+      const byCond = {}; ps.forEach(p => { const c = p.condition || 'Not rated'; if (c === 'NA') return; byCond[c] = (byCond[c] || 0) + 1; });
       const els = [...new Set(ps.map(p => p.element).filter(Boolean))];
       const sig = ps.filter(p => /Major|Significant|Moderate/.test(p.condition || ''));
       let t = `${l.name}: ${ps.length} photograph${ps.length === 1 ? ' was' : 's were'} recorded`;
