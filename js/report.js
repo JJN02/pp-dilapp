@@ -65,7 +65,7 @@ This report is a record of the condition of the building at a point in time and 
     for (const l of lv) {
       const ps = photos.filter(p => p.levelId === l.id);
       const byCond = {}; ps.forEach(p => { const c = p.condition || 'Not rated'; if (c === 'NA') return; byCond[c] = (byCond[c] || 0) + 1; });
-      const els = [...new Set(ps.map(p => p.element).filter(Boolean))];
+      const els = [...new Set(ps.flatMap(p => String(p.element || '').split(/\s*,\s*/)).filter(Boolean))];
       const sig = ps.filter(p => /Major|Significant|Moderate/.test(p.condition || ''));
       let t = `${l.name}: ${ps.length} photograph${ps.length === 1 ? ' was' : 's were'} recorded`;
       if (els.length) t += `, covering ${els.map(e => e.toLowerCase()).join(', ')}`;

@@ -1,6 +1,6 @@
 /* PP Dilapp: site photo condition records on a phone. */
 {
-const APP_VERSION = 'v47 (15 Dec 2026)';
+const APP_VERSION = 'v48 (17 Dec 2026)';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const E = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -521,13 +521,23 @@ async function photoSheet(p, isNew) {
       <div class="row" style="margin-top:6px"><button class="btn sm" data-a="clear">Clear and re-record</button><button class="btn sm" data-a="polish">${Wording.enabled() ? 'Rewrite in report language' : 'Tidy wording'}</button><button class="btn sm" data-a="undo" ${p.raw ? '' : 'hidden'}>Undo tidy</button></div>
       <label class="f">Description (schedule of photographs)</label><textarea id="desc" rows="4" placeholder="e.g. Hairline crack approx. 0.2 mm wide, 1.5 m long, in north boundary wall near grid 3">${E(p.description)}</textarea>
       <label class="f">Short caption under the photo (optional, blank uses the description)</label><input type="text" id="cap" value="${E(p.caption || '')}" placeholder="e.g. Ceiling crack, Bedroom 1">
-      <label class="f">Element</label><div class="row" id="els">${chips(Report.ELEMENTS, p.element, 'el')}</div>
+      <label class="f">Element (up to 3)</label><div class="row" id="els"></div>
+      <div class="row" style="margin-top:4px"><input type="text" id="elx" class="grow" placeholder="Other element, e.g. Planter box"><button type="button" class="btn sm" data-a="eladd">Add</button></div>
       <label class="f">Condition</label><div class="row" id="cds">${chips(Report.CONDITIONS, p.condition, 'cd')}</div>
       <label class="f" style="margin-top:12px"><input type="checkbox" id="inc" ${p.include !== false ? 'checked' : ''}> Include in report</label>
       ${!isNew ? `<p class="muted">Taken ${new Date(p.takenAt).toLocaleString('en-AU')} by ${E(p.inspector || 'unknown')}${p.heading != null ? ` · facing ${Math.round(p.heading)}° (${Maps.compassName(p.heading)})` : ''}</p><button class="btn red sm" data-a="del">Delete photo</button>` : ''}
     </div>`, { full: true, onClose: () => { if (full) URL.revokeObjectURL(url); } });
   const ta = $('#desc', s);
-  $$('[data-el]', s).forEach(x => x.onclick = () => { p.element = p.element === x.dataset.el ? '' : x.dataset.el; $$('[data-el]', s).forEach(y => y.classList.toggle('pri', y.dataset.el === p.element)); });
+  // elements: tap chips to pick up to 3 (kept in the order tapped, stored as "Wall, Column"); typed ones are added as extra chips
+  const elArr = () => String(p.element || '').split(/\s*,\s*/).filter(Boolean);
+  const elDraw = () => {
+    const sel = elArr(), list = [...Report.ELEMENTS, ...sel.filter(e => !Report.ELEMENTS.includes(e))];
+    $('#els', s).innerHTML = list.map(x => { const i = sel.indexOf(x); return `<button type="button" class="btn sm ${i >= 0 ? 'pri' : ''}" data-el="${E(x)}">${E(x)}${i >= 0 && sel.length > 1 ? ` <sup>${i + 1}</sup>` : ''}</button>`; }).join('');
+    $$('[data-el]', $('#els', s)).forEach(x => x.onclick = () => elToggle(x.dataset.el));
+  };
+  const elToggle = e => { const a = elArr(), i = a.indexOf(e); if (i >= 0) a.splice(i, 1); else if (a.length >= 3) return toast('Up to 3 elements per photo'); else a.push(e); p.element = a.join(', '); elDraw(); };
+  elDraw();
+  s.querySelector('[data-a=eladd]').onclick = () => { const v = $('#elx', s).value.replace(/,/g, ' ').trim(); if (!v) return; if (!elArr().includes(v)) elToggle(v); $('#elx', s).value = ''; };
   $$('[data-cd]', s).forEach(x => x.onclick = () => { p.condition = p.condition === x.dataset.cd ? '' : x.dataset.cd; $$('[data-cd]', s).forEach(y => y.classList.toggle('pri', y.dataset.cd === p.condition)); });
   s.querySelector('[data-a=cancel]').onclick = async () => {
     if (isNew) { if (!(await ask('Discard this photo?', 'Discard', true))) return; return s.close(); }
@@ -1375,7 +1385,7 @@ function exportWording(b) {
   const data = {
     app: 'pp-dilapp-wording', version: 1, projectId: P.id, buildingId: b.id, building: b.name, address: b.address || P.address || '', client: P.client || '', site: P.site || '',
     inspectionDate: P.inspectionDate || '', reportType: P.reportType || '', exportedAt: now(),
-    instructions: 'Concise, factual, third-person Australian engineering language in one consistent voice. Less is more: cover the key points only and never repeat what the schedule of photographs already records. Keep facts, photo numbers and ids unchanged. Photo "condition" may be set or corrected to one of Good, Reasonable, Minor defect, Moderate defect, Major defect or NA (general views that are not rated) where the photo and dictation support it, and "element" may be corrected; both are imported back into the app. Photo "description" (schedule of photographs): one or two brief sentences giving the element, location and defect with its extent (e.g. crack width and length). Photo "caption" (under the photo): a concise subject label of about 3 to 8 words, e.g. "Ceiling crack, Bedroom 1"; never the condition rating, direction of view or level, which already print under each photo. Building description: two or three short sentences from building_facts and what the photos in the Word draft show (form, storeys, main construction, setting); no address repeat, no photo-by-photo detail. Observations: brief, a short overall summary then at most a sentence or two per area on the main defect types and any notable items, with photo numbers in brackets; do not list every photo. Conclusions: brief and specific to what was found (main defect types, typical crack widths, any moderate or major items), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
+    instructions: 'Concise, factual, third-person Australian engineering language in one consistent voice. Less is more: cover the key points only and never repeat what the schedule of photographs already records. Keep facts, photo numbers and ids unchanged. Photo "condition" may be set or corrected to one of Good, Reasonable, Minor defect, Moderate defect, Major defect or NA (general views that are not rated) where the photo and dictation support it, and "element" may be corrected (up to 3 elements, separated by commas, e.g. "Wall, Column"); both are imported back into the app. Photo "description" (schedule of photographs): one or two brief sentences giving the element, location and defect with its extent (e.g. crack width and length). Photo "caption" (under the photo): a concise subject label of about 3 to 8 words, e.g. "Ceiling crack, Bedroom 1"; never the condition rating, direction of view or level, which already print under each photo. Building description: two or three short sentences from building_facts and what the photos in the Word draft show (form, storeys, main construction, setting); no address repeat, no photo-by-photo detail. Observations: brief, a short overall summary then at most a sentence or two per area on the main defect types and any notable items, with photo numbers in brackets; do not list every photo. Conclusions: brief and specific to what was found (main defect types, typical crack widths, any moderate or major items), then the point-in-time record and monitoring statement. Refer to a building named like "2 Storey Residential House" as "the 2 Storey Residential House". Return this same JSON structure.',
     building_facts: { storeys: b.storeys || '', age: b.age || '', construction: b.construction || '', weather: P.weather || '' },
     sections: {
       intro: Report.fill(b.intro || P.intro || Report.DEFAULTS.intro, T), description: b.description || Report.fill(Report.DEFAULTS.description, T),
